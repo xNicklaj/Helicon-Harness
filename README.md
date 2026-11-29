@@ -36,7 +36,7 @@ docs/
 | VS Code extension: studio feed + approvals + show-raw, task tree, run-active status bar, main-checkout save watcher, Roles panel, History, "Why did this change?", token dashboard | builds and type-checks; **not run inside VS Code yet** |
 | MCP-server fallback mode (§9) | not started (optional) |
 
-`npm test` runs 60 tests: 54 in core (one only on Windows), 6 in the worker daemon. On Windows many fail because the fake CLI is a shebang
+`npm test` runs 62 tests: 54 in core (one only on Windows), 6 in the worker daemon, 2 in the extension. On Windows many fail because the fake CLI is a shebang
 script and git converts line endings. The end-to-end tests drive the real orchestrator,
 git and processes. Only the two model CLIs are replaced, by a scripted fake (`packages/core/test/fixtures/fake-cli.mjs`).
 
