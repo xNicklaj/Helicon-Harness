@@ -10,7 +10,9 @@ import { dirname, join } from "node:path";
 const cli = process.env.FAKE_CLI ?? "claude";
 const role = process.env.HARNESS_ROLE ?? "unknown";
 const argv = process.argv.slice(2);
-const stdin = readFileSync(0, "utf8");
+let stdin = "";
+try { stdin = readFileSync(0, "utf8"); } catch {}
+if (!stdin.trim() && argv.length) stdin = argv[argv.length - 1];
 const state = process.env.FAKE_STATE;
 const scenario = JSON.parse(readFileSync(process.env.FAKE_SCENARIO, "utf8"));
 
@@ -32,7 +34,8 @@ const arg = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : un
 const resume = arg("--resume") ?? arg("--conversation");
 const model = arg("--model");
 const keys = [`${role}@${cli}`, role, "default"];
-const resp = lock(() => {
+const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "apiKeySource", "hang"];
+const raw = lock(() => {
   for (const k of keys) {
     const list = scenario[k];
     if (!list) continue;
@@ -44,6 +47,7 @@ const resp = lock(() => {
   return {};
 });
 
+const resp = Object.keys(raw).some((k) => CONTROL.includes(k)) ? raw : { structured: raw };
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ cli, role, model, argv, cwd: process.cwd(), resume, prompt: stdin.slice(0, 4000), env: Object.keys(process.env).filter((k) => /API_KEY|AUTH_TOKEN/.test(k)) }) + "\n");
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");

@@ -25,6 +25,8 @@ export interface AgyFlavor {
   effort: { style: "suffix" } | { style: "flag"; flag: string } | { style: "none" };
   /** Wrap in a pseudo-terminal (known non-TTY bugs). `script` uses util-linux script(1). */
   pty: "none" | "script";
+  /** How the prompt reaches agy. A pty has no clean EOF on stdin, so pty mode always uses "arg". */
+  promptVia: "stdin" | "arg";
   extraArgs: string[];
 }
 
@@ -39,6 +41,7 @@ export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
   skipPermissionsFlag: "--dangerously-skip-permissions",
   effort: { style: "suffix" },
   pty: "none",
+  promptVia: "stdin",
   extraArgs: [],
 };
 
@@ -105,10 +108,12 @@ export class AgyRunner extends BaseRunner {
     const cleanup = () => {
       if (wroteFiles) rmSync(runDir, { recursive: true, force: true });
     };
+    const viaArg = f.pty === "script" || f.promptVia === "arg";
+    if (viaArg) a.push(prompt);
     if (f.pty === "script") {
-      const cmdline = [this.opts.binary, ...a].map(shellQuote).join(" ");
-      return { cmd: "script", args: ["-q", "-e", "-f", "-c", cmdline, "/dev/null"], stdin: prompt, cleanup };
+      const cmdline = [this.opts.binary, ...a].map(shellQuote).join(" ") + " </dev/null";
+      return { cmd: "script", args: ["-q", "-e", "-f", "-c", cmdline, "/dev/null"], stdin: "", cleanup };
     }
-    return { cmd: this.opts.binary, args: a, stdin: prompt, cleanup };
+    return { cmd: this.opts.binary, args: a, stdin: viaArg ? "" : prompt, cleanup };
   }
 }
