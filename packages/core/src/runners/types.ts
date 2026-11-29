@@ -31,6 +31,8 @@ export interface RunRequest {
   permissionMode?: string;
   maxTurns?: number;
   resumeSessionId?: string;
+  /** Extra directories outside cwd the model may read (e.g. staged attachments). */
+  addDirs?: string[];
   /** Settings JSON for the CLI's `--settings` (this session only). */
   settings?: Record<string, unknown>;
   /** Extra env vars for the child (never API keys). */

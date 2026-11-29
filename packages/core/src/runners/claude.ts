@@ -38,6 +38,7 @@ export class ClaudeRunner extends BaseRunner {
     if (req.settings) a.push("--settings", JSON.stringify(req.settings));
     if (this.flavor.settingSources !== undefined) a.push("--setting-sources", this.flavor.settingSources);
     if (req.resumeSessionId) a.push("--resume", req.resumeSessionId);
+    for (const d of req.addDirs ?? []) a.push("--add-dir", d);
     a.push(...this.flavor.extraArgs);
     return a;
   }

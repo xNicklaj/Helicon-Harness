@@ -19,6 +19,8 @@ export interface InvokeOptions<N extends SchemaName> {
   schema: N;
   prompt: string;
   cwd: string;
+  /** Extra directories outside cwd the model may read. */
+  addDirs?: string[];
   ids: RunIds;
   resolve?: ResolveContext;
   envKind: EnvironmentKind;
@@ -139,6 +141,7 @@ export class RoleInvoker {
       model,
       effort,
       cwd: o.cwd,
+      addDirs: o.addDirs,
       systemPrompt: system,
       schema: SCHEMAS[o.schema] as object,
       tools,

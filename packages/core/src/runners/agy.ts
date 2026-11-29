@@ -24,6 +24,8 @@ export interface AgyFlavor {
   skipPermissionsFlag: string;
   /** Inline settings JSON for this session; carries the deny rules for roles without a shell or write tools. */
   settingsFlag: string;
+  /** Repeatable flag granting read access to a directory outside cwd. */
+  addDirFlag: string;
   /** Effort encoding: model-id suffix (`gemini-4-hydrogen-xhigh`) or a flag. */
   /** `xhigh`: model ids that accept it; no agy model accepts `max`, and the rest stop at `high`. */
   effort: { style: "suffix" } | { style: "flag"; flag: string; xhigh: string[] } | { style: "none" };
@@ -44,6 +46,7 @@ export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
   resumeFlag: "--conversation",
   skipPermissionsFlag: "--dangerously-skip-permissions",
   settingsFlag: "--settings",
+  addDirFlag: "--add-dir",
   effort: { style: "flag", flag: "--effort", xhigh: ["gemini-4-hydrogen", "gemini-4-neon"] },
   pty: "none",
   promptVia: "stdin",
@@ -112,6 +115,7 @@ export class AgyRunner extends BaseRunner {
     if (req.permissionMode === "bypassPermissions") a.push(f.skipPermissionsFlag);
     if (req.settings) a.push(f.settingsFlag, JSON.stringify(req.settings));
     if (req.resumeSessionId) a.push(f.resumeFlag, req.resumeSessionId);
+    for (const d of req.addDirs ?? []) a.push(f.addDirFlag, d);
     a.push(...f.extraArgs);
 
     const cleanup = () => {
