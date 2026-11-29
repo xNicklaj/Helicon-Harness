@@ -67,6 +67,27 @@ export function html(showRaw: boolean): string {
   #viewer { max-width: 92vw; padding: 8px; text-align: right; color: var(--vscode-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
   #viewer img { display: block; max-width: 100%; max-height: 80vh; }
   #viewer::backdrop { background: rgba(0, 0, 0, .65); }
+  .recap { min-width: 0; margin-top: 8px; }
+  .recap .bar { display: flex; height: 10px; overflow: hidden; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: var(--vscode-editor-background); }
+  .recap .seg { display: block; height: 100%; }
+  /* One theme color at four strengths, so the steps differ in lightness in light and dark themes alike. */
+  .recap .s-models { background: color-mix(in srgb, var(--vscode-foreground) 80%, var(--vscode-editor-background)); }
+  .recap .s-tests { background: color-mix(in srgb, var(--vscode-foreground) 55%, var(--vscode-editor-background)); }
+  .recap .s-you { background: color-mix(in srgb, var(--vscode-foreground) 32%, var(--vscode-editor-background)); }
+  .recap .s-other { background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-editor-background)); }
+  .recap .s-stage { background: var(--vscode-progressBar-background); }
+  .recap .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; }
+  .recap .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border: 1px solid var(--vscode-panel-border); border-radius: 2px; }
+  .recap .stages { list-style: none; padding: 0; }
+  .recap .stage { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(40px, 1fr) auto; gap: 8px; align-items: center; margin: 3px 0; overflow-wrap: anywhere; }
+  .recap .stage .bar { height: 6px; }
+  .recap .scroll { max-width: 100%; overflow-x: auto; }
+  .recap table { border-collapse: collapse; font-size: 12px; }
+  .recap th, .recap td { padding: 2px 10px 2px 0; text-align: left; vertical-align: top; }
+  .recap th { border-bottom: 1px solid var(--vscode-panel-border); }
+  .recap .num { text-align: right; white-space: nowrap; }
+  .recap .timeline { padding-left: 20px; }
+  .recap .scroll:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 </style></head><body class="${showRaw ? "showraw" : ""}">
 <label id="raw-toggle"><input type="checkbox" id="raw" ${showRaw ? "checked" : ""}>Show raw</label>
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>

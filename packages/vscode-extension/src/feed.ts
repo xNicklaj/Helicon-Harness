@@ -1,9 +1,9 @@
 import * as vscode from "vscode";
-import type { HarnessEvent } from "@helicon/core";
+import { buildRecap, type HarnessEvent } from "@helicon/core";
 import type { HarnessSession } from "./session.js";
 import { RunStatus } from "./status.js";
 import { html } from "./feedHtml.js";
-import { render } from "./render.js";
+import { renderEvent } from "./render.js";
 import { describeAttachment, discardPasted, prunePasted, savePasted } from "./pasted.js";
 
 /**
@@ -67,7 +67,9 @@ export class FeedPanel implements vscode.Disposable {
       if (block) void this.panel?.webview.postMessage({ type: "live", blocks: [block] });
       return;
     }
-    void this.panel?.webview.postMessage({ type: "event", event: e, html: render(e) });
+    // The history log has the whole run; session.events is capped. The recorder subscribes to the bus before the session, and appends synchronously, so run.finished is already logged when this runs.
+    const body = renderEvent(e, (run) => buildRecap(this.session.harness.recorder.log.entries(), run));
+    void this.panel?.webview.postMessage({ type: "event", event: e, html: body });
   }
 
   private attached(paths: string[]): void {

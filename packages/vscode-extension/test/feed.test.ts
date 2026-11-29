@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
-import type { HarnessEvent } from "@helicon/core";
+import type { HarnessEvent, RunRecap } from "@helicon/core";
 import { html } from "../src/feedHtml.js";
 import { LiveAgents, MAX_STEPS, MAX_TEXT } from "../src/live.js";
-import { firstSentence, markdown, render } from "../src/render.js";
+import { duration, firstSentence, markdown, render, renderEvent, renderRecap } from "../src/render.js";
 
 const event = (type: string, data: object, actor = "harness") => ({ type, ts: "", actor, task: "t1", attempt: 1, data }) as HarnessEvent;
 const out = (type: string, data: object) => render(event(type, data))!;
@@ -155,6 +155,96 @@ describe("live agent blocks", () => {
     const block = agents.snapshot("a")!;
     expect(block.steps).toHaveLength(MAX_STEPS);
     expect(block.steps.at(-1)!.html).toBe(`<p>…${"z".repeat(MAX_TEXT - 1)}</p>`);
+  });
+});
+
+describe("run recap card", () => {
+  const recap = (extra: Partial<RunRecap> = {}): RunRecap => ({
+    runId: "r1", tasks: 2, modelRuns: 5, tokens: 1234, totalMs: 600_000, activeMs: 480_000,
+    split: { models: 300_000, tests: 120_000, you: 120_000, other: 60_000 },
+    stages: [
+      { label: "Planning", ms: 30_000 },
+      { label: "t1", task: "t1", ms: 250_000, rejected: 2 },
+      { label: "t1-fix", task: "t1-fix", ms: 100_000, rejected: 0 },
+      { label: "Final review", ms: 45_000 },
+    ],
+    models: [
+      { persona: "Athena", model: "fast-model", role: "worker", runs: 1, ms: 20_000, tokens: 10 },
+      { persona: "Apollo", model: "big-model", role: "reviewer", runs: 4, ms: 3_792_000, tokens: 1224 },
+    ],
+    costs: { tests: { runs: 3, ms: 120_000 }, rejected: [{ task: "t1", attempts: 2, ms: 65_000 }] },
+    timeline: [{ at: 1, label: "worker run · t1", who: "Apollo/worker", ms: 12_000 }, { at: 2, label: "Attempt 1 rejected · t1", who: "harness" }],
+    ...extra,
+  });
+  const finished = (status: string) => ({ ...event("run.finished", { status }), run: "r1" }) as HarnessEvent;
+  const at = (o: string, ...parts: string[]) => parts.map((p) => o.indexOf(p));
+  const sorted = (xs: number[]) => xs.every((x, i) => x >= 0 && (i === 0 || x > xs[i - 1]!));
+
+  it("formats durations in a short form", () => {
+    expect([45_000, 192_000, 3_720_000, undefined].map(duration)).toEqual(["45s", "3m 12s", "1h 02m", "unknown"]);
+  });
+
+  it("shows header, split legend, stages, models by time, costs and a closed timeline, in order", () => {
+    const o = renderRecap(recap());
+    expect(sorted(at(o, "Accepted", "Run recap", "2 task(s)", "5 model run(s)", "1234 tokens", "total 10m 0s", "without your waits 8m 0s", '<div class="bar"',
+      "Models 5m 0s (50%)", "Tests 2m 0s (20%)", "You 2m 0s (20%)", "Other 1m 0s (10%)", "Planning", ">t1 <", "2 rejected", "t1-fix", "Final review",
+      "Apollo", "Athena", "What cost the most", "3 test run(s), 2m 0s in total", "t1: 2 rejected attempt(s), 1m 5s", "<details><summary>Full timeline</summary>"))).toBe(true);
+    expect(o).toContain("1h 03m"); // Apollo's 3792s
+    expect(o).not.toContain("<details open");
+    expect(o.match(/aria-hidden="true"/g)!.length).toBeGreaterThanOrEqual(5);
+    expect(o).toContain('style="width:100.00%"'); // the longest stage is the full width
+  });
+
+  it("leaves out a cost line that does not apply", () => {
+    const o = renderRecap(recap({ costs: { rejected: [] } }));
+    expect(o).not.toContain("What cost the most");
+    const noRejects = renderRecap(recap({ costs: { tests: { runs: 1, ms: 5000 }, rejected: [] } }));
+    expect(noRejects).toContain("1 test run(s), 5s in total");
+    expect(noRejects).not.toContain("rejected attempt");
+  });
+
+  it("shows unknown for missing values and draws no split bar", () => {
+    const o = renderRecap(recap({ totalMs: undefined, activeMs: undefined, split: undefined, stages: [{ label: "Planning" }], models: [{ runs: 1, tokens: 0 }], costs: { tests: { runs: 1 }, rejected: [] } }));
+    expect(o).not.toContain('<div class="bar"');
+    expect(o).toContain("total <span");
+    expect(o.match(/unknown/g)!.length).toBeGreaterThanOrEqual(8);
+    expect(o).toContain("Models <span class=\"dim\">unknown</span>");
+  });
+
+  it("escapes every string taken from events", () => {
+    const x = "<img src=x onerror=a()>";
+    const o = renderRecap(recap({
+      stages: [{ label: x, task: x, ms: 1000, rejected: 1 }],
+      models: [{ persona: x, model: x, role: x, runs: 1, ms: 1, tokens: 1 }],
+      costs: { tests: { runs: 1, ms: 1 }, rejected: [{ task: x, attempts: 1, ms: 1 }] },
+      timeline: [{ label: x, who: x, ms: 1 }],
+    }));
+    expect(o).not.toContain("<img");
+    expect(o).toContain("&lt;img src=x onerror=a()&gt;");
+    // and through the feed path
+    expect(renderEvent(finished("promoted"), () => recap({ costs: { rejected: [{ task: x, attempts: 1 }] } }))).not.toContain("<img");
+  });
+
+  it("adds the card only to a promoted run.finished", () => {
+    const build = (run: string) => recap({ runId: run });
+    expect(renderEvent(finished("promoted"), build)).toMatch(/Run finished: promoted.*class="recap"/s);
+    for (const status of ["rolled_back", "failed"]) expect(renderEvent(finished(status), build)).not.toContain("recap");
+    expect(renderEvent({ ...finished("promoted"), run: undefined } as HarnessEvent, build)).not.toContain("recap");
+    expect(renderEvent(event("run.promoted", { status: "promoted" }), build)).not.toContain("recap");
+    expect(renderEvent(finished("promoted"), () => { throw new Error("log unreadable"); })).toBe(render(finished("promoted")));
+  });
+
+  it("styles with theme variables only, in four distinct strengths", () => {
+    const css = /<style>([\s\S]*)<\/style>/.exec(html(false))![1]!;
+    const rules = css.split("\n").filter((l) => l.includes(".recap"));
+    expect(rules.length).toBeGreaterThan(5);
+    for (const r of rules) {
+      expect(r.match(/var\(--[\w-]+/g)?.every((v) => v.startsWith("var(--vscode-")) ?? true).toBe(true);
+      expect(r).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+    }
+    const strengths = ["models", "tests", "you", "other"].map((k) => Number(new RegExp(`\\.s-${k} \\{[^}]*color-mix\\(in srgb, var\\(--vscode-foreground\\) (\\d+)%`).exec(css)![1]));
+    expect(new Set(strengths).size).toBe(4);
+    expect(strengths).toEqual([...strengths].sort((a, b) => b - a));
   });
 });
 

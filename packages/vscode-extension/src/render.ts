@@ -1,4 +1,4 @@
-import type { HarnessEvent } from "@helicon/core";
+import type { HarnessEvent, RunRecap } from "@helicon/core";
 
 /**
  * Event → HTML for the Studio feed. Event data carries model text and command
@@ -221,5 +221,76 @@ export function render(e: HarnessEvent): string | undefined {
   } catch {
     // An unexpected event shape must not stop the rest of the feed.
     return `<p class="bad">Could not display ${esc(e.type)}.</p>${raw(e)}`;
+  }
+}
+
+const SEGMENTS = [["models", "Models"], ["tests", "Tests"], ["you", "You"], ["other", "Other"]] as const;
+const unknown = '<span class="dim">unknown</span>';
+
+/** 45s, 3m 12s, 1h 02m. Undefined is "unknown". */
+export function duration(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms)) return "unknown";
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
+
+const time = (ms: number | undefined) => (ms === undefined ? unknown : duration(ms));
+const text = (s: string | undefined) => (s === undefined || s === "" ? unknown : esc(s));
+const pct = (part: number, whole: number) => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
+
+/** The run recap card. Every string from the recap goes through `esc`; numbers are formatted here. */
+export function renderRecap(r: RunRecap): string {
+  const head =
+    `<div class="verdict good">✓ Accepted</div><div class="label">Run recap</div>` +
+    `<p>${r.tasks} task(s) · ${r.modelRuns} model run(s) · ${r.tokens} tokens · total ${time(r.totalMs)} · without your waits ${time(r.activeMs)}</p>`;
+
+  // The split is all or nothing: a bar with an unknown part would claim more than we know.
+  const split = r.split;
+  const whole = split ? split.models + split.tests + split.you + split.other : 0;
+  const bar = split
+    ? `<div class="bar" aria-hidden="true">${SEGMENTS.map(([k]) => `<span class="seg s-${k}" style="width:${pct(split[k], whole).toFixed(2)}%"></span>`).join("")}</div>`
+    : "";
+  const legend = `<ul class="legend">${SEGMENTS.map(([k, name]) => `<li><span class="swatch s-${k}" aria-hidden="true"></span>${name} ${split ? `${duration(split[k])} (${Math.round(pct(split[k], whole))}%)` : unknown}</li>`).join("")}</ul>`;
+
+  const longest = Math.max(0, ...r.stages.map((s) => s.ms ?? 0));
+  const stages = `<ul class="stages">${r.stages
+    .map((s) => {
+      const width = s.ms === undefined ? 0 : pct(s.ms, longest);
+      const mark = s.rejected ? ` <span class="warn">${s.rejected} rejected</span>` : "";
+      return `<li class="stage"><span>${esc(s.label)}${mark}</span><span class="bar" aria-hidden="true"><span class="seg s-stage" style="width:${width.toFixed(2)}%"></span></span><span>${time(s.ms)}</span></li>`;
+    })
+    .join("")}</ul>`;
+
+  const models = [...r.models].sort((a, b) => (b.ms ?? -1) - (a.ms ?? -1));
+  const table =
+    `<div class="scroll" tabindex="0" role="region" aria-label="Models"><table><thead><tr><th>Persona</th><th>Model</th><th>Did</th><th class="num">Runs</th><th class="num">Time</th><th class="num">Tokens</th></tr></thead><tbody>` +
+    models.map((m) => `<tr><td>${text(m.persona)}</td><td>${text(m.model)}</td><td>${text(m.role)}</td><td class="num">${m.runs}</td><td class="num">${time(m.ms)}</td><td class="num">${m.tokens}</td></tr>`).join("") +
+    `</tbody></table></div>`;
+
+  const costs: string[] = [];
+  if (r.costs.tests) costs.push(`${r.costs.tests.runs} test run(s), ${time(r.costs.tests.ms)} in total`);
+  for (const c of r.costs.rejected) costs.push(`${esc(c.task)}: ${c.attempts} rejected attempt(s), ${time(c.ms)}`);
+  const cost = costs.length ? `${label("What cost the most")}${list(costs)}` : "";
+
+  const timeline = `<details><summary>Full timeline</summary><ol class="timeline">${r.timeline
+    .map((s) => `<li><span class="who">${text(s.who)}</span> ${esc(s.label)}${s.ms === undefined ? "" : ` <span class="dim">${duration(s.ms)}</span>`}</li>`)
+    .join("")}</ol></details>`;
+
+  return `<div class="recap">${head}${bar}${legend}${label("Stages")}${stages}${label("Models")}${table}${cost}${timeline}</div>`;
+}
+
+/**
+ * `render`, plus the recap card when the run was promoted. `recapOf` builds it from
+ * the history log (not the feed's capped event list); it runs only for that one event.
+ */
+export function renderEvent(e: HarnessEvent, recapOf: (run: string) => RunRecap): string | undefined {
+  const h = render(e);
+  if (h === undefined || e.type !== "run.finished" || !e.run || (e.data as Data).status !== "promoted") return h;
+  try {
+    return h + renderRecap(recapOf(e.run));
+  } catch {
+    return h; // the card is a bonus; an unreadable log must not hide the run's end
   }
 }
