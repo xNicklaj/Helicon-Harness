@@ -104,6 +104,7 @@ export interface CheckOutput {
 }
 
 export function reviewPrompt(p: {
+  request: string;
   task: TaskSpec;
   result: WorkerResult;
   diff: string;
@@ -112,6 +113,7 @@ export function reviewPrompt(p: {
   editorNote?: string;
 }): string {
   const parts = [
+    block("original_request", p.request),
     block("task", yamlish(p.task)),
     block("worker_result", yamlish(p.result)),
     block("diff", truncate(p.diff, 60_000)),

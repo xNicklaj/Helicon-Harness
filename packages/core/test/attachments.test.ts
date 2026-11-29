@@ -25,12 +25,13 @@ describe("attachments", () => {
     });
     const s = await h.orchestrator.run({ prompt: "Add the feature", attachments: ["a.png", "docs/spec.md"] });
     expect(s.status).toBe("promoted");
-    for (const role of ["planner", "worker"]) {
+    for (const role of ["planner", "worker", "reviewer"]) {
       const p = f.calls().find((c) => c.role === role)!.prompt;
       expect(p).toContain("Attached files (read them as context):");
       expect(p).toContain("- a.png");
       expect(p).toContain("- docs/spec.md");
     }
+    expect(f.calls().find((c) => c.role === "reviewer")!.prompt).toMatch(/<original_request>[\s\S]*- a\.png[\s\S]*<\/original_request>/);
     expect(events.find((e) => e.type === "run.started")!.data).toMatchObject({ prompt: "Add the feature", attachments: ["a.png", "docs/spec.md"] });
     h.close();
   });

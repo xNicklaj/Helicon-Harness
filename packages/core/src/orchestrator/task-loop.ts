@@ -335,6 +335,7 @@ export async function reviewCandidate(
       role: "reviewer",
       schema: "task_review",
       prompt: reviewPrompt({
+        request: ctx.request,
         task,
         result,
         diff,
