@@ -1,8 +1,80 @@
-import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, rmSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { GitAdapter } from "../src/index.js";
+import { tmpdir } from "node:os";
+import { EventBus, GitAdapter } from "../src/index.js";
 import { git, makeRepo } from "./helpers.js";
+
+const forced = vi.hoisted(() => ({ dir: "" }));
+vi.mock("node:fs", async (orig) => {
+  const real = await orig<typeof import("node:fs")>();
+  // Pretend the folder survived `git worktree remove` and cannot be inspected, so the fallback fails.
+  return {
+    ...real,
+    existsSync: (p: string) => (forced.dir && p === forced.dir ? true : real.existsSync(p)),
+    lstatSync: ((p: string, ...a: never[]) => {
+      if (forced.dir && p === forced.dir) throw new Error("EPERM: forced failure");
+      return (real.lstatSync as (...x: unknown[]) => unknown)(p, ...a);
+    }) as typeof real.lstatSync,
+  };
+});
+
+describe("removeEnv with directory links", () => {
+  async function setup(link: (wt: string, pkg: string) => string, bus?: EventBus) {
+    const repo = makeRepo();
+    const g = new GitAdapter(repo, { bus });
+    const env = await g.createIsolatedEnv(git(repo, "rev-parse", "HEAD"), "t1");
+    mkdirSync(join(env.dir, "node_modules/@helicon"), { recursive: true });
+    const pkg = join(env.dir, "packages/core");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, "f.txt"), "x");
+    const target = link(env.dir, pkg);
+    symlinkSync(target, join(env.dir, "node_modules/@helicon/core"), "junction");
+    return { g, env, pkg };
+  }
+
+  it("removes a worktree whose node_modules link dangles", async () => {
+    const { g, env, pkg } = await setup((_, p) => p);
+    rmSync(pkg, { recursive: true, force: true });
+    await g.removeEnv(env);
+    expect(existsSync(env.dir)).toBe(false);
+  });
+
+  it("removes a worktree whose node_modules link is live", async () => {
+    const { g, env } = await setup((_, p) => p);
+    await g.removeEnv(env);
+    expect(existsSync(env.dir)).toBe(false);
+  });
+
+  it("never follows a link to a folder outside the worktree", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "helicon-outside-"));
+    writeFileSync(join(outside, "keep.txt"), "keep");
+    try {
+      const { g, env } = await setup(() => outside);
+      await g.removeEnv(env);
+      expect(existsSync(env.dir)).toBe(false);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("warns instead of throwing when the folder cannot be removed", async () => {
+    const bus = new EventBus();
+    const events: { type: string; data: Record<string, unknown> }[] = [];
+    bus.subscribe((e) => events.push(e as never));
+    const { g, env } = await setup((_, p) => p, bus);
+    forced.dir = env.dir;
+    try {
+      await expect(g.removeEnv(env)).resolves.toBeUndefined();
+    } finally {
+      forced.dir = "";
+    }
+    const w = events.find((e) => e.type === "warning");
+    expect(w?.data.source).toBe("vcs");
+    expect(String(w?.data.message)).toContain(env.dir);
+  });
+});
 
 describe("git adapter", () => {
   it("refuses a dirty tree, ignores .harness/run", async () => {

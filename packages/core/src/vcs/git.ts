@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { exec } from "../util/exec.js";
@@ -217,9 +217,31 @@ export class GitAdapter implements VcsAdapter {
   async removeEnv(env: WorkEnv): Promise<void> {
     if (env.kind === "main") return;
     await this.git(["worktree", "remove", "--force", env.dir], { check: false });
-    if (existsSync(env.dir)) rmSync(env.dir, { recursive: true, force: true });
+    if (existsSync(env.dir)) {
+      try {
+        this.rmTree(env.dir);
+      } catch (err) {
+        const message = `could not remove worktree folder ${env.dir}: ${err instanceof Error ? err.message : String(err)}`;
+        this.opts.bus?.emit({ type: "warning", data: { source: "vcs", message } });
+      }
+    }
     await this.git(["worktree", "prune"], { check: false });
     this.log("worktree.removed", { dir: env.dir });
+  }
+
+  /** Deletes a tree without ever following links (lstat reports Windows junctions as symlinks). */
+  private rmTree(p: string): void {
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) {
+      try {
+        unlinkSync(p);
+      } catch {
+        rmdirSync(p); // Windows directory links
+      }
+    } else if (st.isDirectory()) {
+      for (const name of readdirSync(p)) this.rmTree(join(p, name));
+      rmdirSync(p);
+    } else unlinkSync(p);
   }
 
   async enterMain(run: RunRecord): Promise<WorkEnv> {
