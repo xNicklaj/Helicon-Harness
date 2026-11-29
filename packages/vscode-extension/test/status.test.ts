@@ -23,6 +23,16 @@ describe("run status", () => {
     expect(s.current.state).toBe("working");
   });
 
+  it("flags cancelling from cancel until the run finishes", () => {
+    const s = new RunStatus();
+    s.apply(ev("run.started", 1));
+    expect(s.current.cancelling).toBeUndefined();
+    s.respond({ type: "cancel" } as never);
+    expect(s.current.cancelling).toBe(true);
+    s.apply(ev("run.finished", 5, { status: "rolled_back" }));
+    expect(s.current.cancelling).toBeFalsy();
+  });
+
   it("shows parallel agents separately and a failed ending", () => {
     const s = new RunStatus();
     s.apply(ev("run.started", 1));

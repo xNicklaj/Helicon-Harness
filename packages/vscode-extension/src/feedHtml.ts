@@ -47,23 +47,33 @@ export function html(showRaw: boolean): string {
   input[type="checkbox"] { appearance: none; width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: text-bottom; background: var(--vscode-checkbox-background); border: 1px solid var(--vscode-checkbox-border); border-radius: 3px; cursor: pointer; }
   input[type="checkbox"]:checked::after { content: "✓"; display: block; text-align: center; line-height: 14px; color: var(--vscode-checkbox-foreground); }
   button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
-  #raw-toggle { display: block; padding: 8px 0; cursor: pointer; }
   .bad { color: var(--vscode-errorForeground); } .good { color: var(--vscode-testing-iconPassed); } .warn { color: var(--vscode-editorWarning-foreground); }
   #composer { position: sticky; bottom: 0; margin: 0 -12px; padding: 8px 12px; background: var(--vscode-editor-background); border-top: 1px solid var(--vscode-panel-border); }
   #box { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 6px; }
   #box:focus-within { border-color: var(--vscode-focusBorder); }
-  #box textarea { margin: 0; border: 0; background: transparent; }
+  /* composer */
+  #box textarea { margin: 0; border: 0; background: transparent; resize: none; max-height: 40vh; overflow-y: auto; }
   #box textarea:focus-visible { outline: none; }
-  #attachments { display: flex; flex-wrap: wrap; gap: 8px; max-height: 35vh; overflow-y: auto; list-style: none; margin: 0; padding: 0; font-size: 11px; }
-  #attachments:not(:empty) { padding: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
-  #attachments li { position: relative; display: flex; flex-direction: column; width: 132px; padding: 6px; background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
-  .thumb, .thumb:hover { display: flex; align-items: center; justify-content: center; height: 88px; margin: 0; padding: 0; overflow: hidden; font-size: 28px; color: var(--vscode-foreground); background: var(--vscode-textCodeBlock-background); border: 0; border-radius: 4px; }
-  .thumb:disabled { opacity: 1; }
+  #attachments { display: flex; flex-wrap: wrap; gap: 6px; max-height: 25vh; overflow-y: auto; list-style: none; margin: 0; padding: 0; font-size: 11px; }
+  #attachments:not(:empty) { padding: 6px 8px 0; }
+  #attachments li { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 2px 4px; background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+  #composer button { margin: 0; }
+  #composer .thumb, #composer .thumb:hover { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; overflow: hidden; font-size: 14px; color: var(--vscode-foreground); background: var(--vscode-textCodeBlock-background); border: 0; border-radius: 3px; }
+  #composer .thumb:disabled { opacity: 1; }
   .thumb img { max-width: 100%; max-height: 100%; }
-  .name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dims { opacity: .65; min-height: 1.3em; }
-  .remove { position: absolute; top: 2px; right: 2px; margin: 0; padding: 0 7px; opacity: 0; }
-  #attachments li:hover .remove, #attachments li:focus-within .remove { opacity: 1; }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dims { opacity: .65; white-space: nowrap; }
+  #composer .remove { padding: 0 5px; color: var(--vscode-foreground); background: transparent; border: 0; }
+  #composer .remove:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 6px; }
+  #toolbar .grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  #composer .tool { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--vscode-panel-border); border-radius: 13px; }
+  #composer .tool:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #composer #rawbtn[aria-pressed="true"] { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  #composer #action { width: 28px; height: 28px; min-width: 0; padding: 0; border-radius: 4px; border: 0; }
+  #composer #action[data-mode="cancel"] { color: var(--vscode-button-foreground); background: var(--vscode-errorForeground); }
+  #composer svg { width: 16px; height: 16px; fill: currentColor; }
+  /* end composer */
   #viewer { max-width: 92vw; padding: 8px; text-align: right; color: var(--vscode-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
   #viewer img { display: block; max-width: 100%; max-height: 80vh; }
   #viewer::backdrop { background: rgba(0, 0, 0, .65); }
@@ -89,20 +99,45 @@ export function html(showRaw: boolean): string {
   .recap .timeline { padding-left: 20px; }
   .recap .scroll:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 </style></head><body class="${showRaw ? "showraw" : ""}">
-<label id="raw-toggle"><input type="checkbox" id="raw" ${showRaw ? "checked" : ""}>Show raw</label>
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>
-<div id="composer"><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Send any prompt..." aria-label="Request"></textarea></div>
-<button id="attach" class="secondary" aria-label="Attach files">Attach files</button><button id="send">Start run</button><button id="cancel" class="secondary">Cancel run</button></div>
+<div id="composer"><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="1" placeholder="Send any prompt..." aria-label="Request"></textarea>
+<div id="toolbar"><div class="grp"><button id="attach" class="tool" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2h1.5v5.25H14v1.5H8.75V14h-1.5V8.75H2v-1.5h5.25z"/></svg></button><button id="roles" class="tool">Roles</button></div>
+<div class="grp"><button id="rawbtn" class="tool" aria-pressed="${showRaw}">${showRaw ? "Raw on" : "Raw off"}</button><button id="action" class="tool" data-mode="start" aria-label="Start run" title="Start run" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 5-1 1-3.3-3.3V14H7.3V4.7L4 8 3 7z"/></svg></button></div></div></div></div>
 <dialog id="viewer" aria-label="Image preview"><img id="viewer-img" alt="Attached image"><button class="secondary">Close</button></dialog>
 <script>
 const vscode = acquireVsCodeApi();
 const log = document.getElementById('log');
-document.getElementById('raw').onchange = (e) => document.body.classList.toggle('showraw', e.target.checked);
+const $ = (id) => document.getElementById(id);
+$('rawbtn').onclick = () => {
+  const on = document.body.classList.toggle('showraw');
+  $('rawbtn').setAttribute('aria-pressed', String(on));
+  $('rawbtn').textContent = on ? 'Raw on' : 'Raw off';
+};
+$('roles').onclick = () => vscode.postMessage({ type: 'roles' });
 let attachments = [];
+let running = false, cancelSent = false;
+const UP = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 5-1 1-3.3-3.3V14H7.3V4.7L4 8 3 7z"/></svg>';
+const STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>';
+// One button: Start run when idle, Cancel run while a run is active.
+function syncAction() {
+  const a = $('action'), p = $('prompt');
+  const label = running ? 'Cancel run' : 'Start run';
+  a.dataset.mode = running ? 'cancel' : 'start';
+  a.innerHTML = running ? STOP : UP;
+  a.setAttribute('aria-label', label); a.setAttribute('title', label);
+  a.disabled = running ? cancelSent : !(p.value || '').trim();
+  p.placeholder = running ? 'Run in progress. You can draft the next prompt.' : 'Send any prompt...';
+}
+function grow() { // tolerate a missing or zero scrollHeight
+  const p = $('prompt'); if (!p.style) return;
+  p.style.height = 'auto';
+  if (p.scrollHeight) p.style.height = p.scrollHeight + 'px';
+}
+$('prompt').addEventListener('input', () => { grow(); syncAction(); });
 function renderAttachments() {
   const list = document.getElementById('attachments');
-  list.innerHTML = attachments.map((a, i) => '<li title="' + esc(a.path) + '"><button class="thumb" data-view="' + i + '"' + (a.preview ? ' aria-label="Preview ' + esc(a.name) + '"><img src="' + esc(a.preview) + '" alt="">' : ' disabled aria-hidden="true">📄') + '</button><span class="name">' + esc(a.name) + '</span><span class="dims"></span><button class="secondary remove" data-remove="' + i + '" aria-label="Remove ' + esc(a.name) + '">×</button></li>').join('');
+  list.innerHTML = attachments.map((a, i) => '<li title="' + esc(a.path) + '"><button class="thumb" data-view="' + i + '"' + (a.preview ? ' aria-label="Preview ' + esc(a.name) + '"><img src="' + esc(a.preview) + '" alt="">' : ' disabled aria-hidden="true">📄') + '</button><span class="name">' + esc(a.name) + '</span><span class="dims"></span><button class="remove" data-remove="' + i + '" aria-label="Remove ' + esc(a.name) + '" title="Remove ' + esc(a.name) + '">×</button></li>').join('');
   list.querySelectorAll('img').forEach((img) => img.onload = () => { img.closest('li').querySelector('.dims').textContent = img.naturalWidth + '×' + img.naturalHeight; });
   list.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { document.getElementById('viewer-img').src = attachments[Number(b.dataset.view)].preview; document.getElementById('viewer').showModal(); });
   list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { for (const a of attachments.splice(Number(b.dataset.remove), 1)) vscode.postMessage({ type: 'discard', path: a.path }); renderAttachments(); });
@@ -114,9 +149,14 @@ document.getElementById('prompt').addEventListener('paste', async (e) => {
   if (!images.length || e.clipboardData.types.includes('text/plain')) return; // text pastes as usual, even when it comes with a picture of itself
   e.preventDefault();
   for (const f of images) vscode.postMessage({ type: 'paste', data: new Uint8Array(await f.arrayBuffer()) });
+  syncAction();
 });
-document.getElementById('send').onclick = () => { const p = document.getElementById('prompt'); if (p.value.trim()) { vscode.postMessage({ type: 'start', prompt: p.value, attachments: attachments.map((a) => a.path) }); attachments = []; renderAttachments(); } p.value=''; };
-document.getElementById('cancel').onclick = () => vscode.postMessage({ type: 'cancel' });
+$('action').onclick = () => {
+  if (running) { if (cancelSent) return; cancelSent = true; vscode.postMessage({ type: 'cancel' }); return syncAction(); }
+  const p = $('prompt');
+  if (p.value.trim()) { vscode.postMessage({ type: 'start', prompt: p.value, attachments: attachments.map((a) => a.path) }); attachments = []; renderAttachments(); }
+  p.value = ''; grow(); syncAction();
+};
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Follow new content only for a reader who is already at the bottom.
 const atBottom = () => window.innerHeight + window.scrollY >= document.body.scrollHeight - 30;
@@ -173,8 +213,12 @@ function showStatus(s) {
   const box = document.getElementById('status'); box.hidden = s.state === 'idle'; box.dataset.state = s.state;
   document.getElementById('status-icon').textContent = ICONS[s.state] || '';
   const t = document.getElementById('status-text'); if (t.textContent !== s.text) t.textContent = s.text;
+  running = s.state === 'working' || s.state === 'waiting';
+  cancelSent = running && (cancelSent || !!s.cancelling);
+  syncAction(); // never touches the draft or the attachments
   tick();
 }
+syncAction();
 window.addEventListener('message', (m) => {
   if (m.data.type === 'status') return showStatus(m.data.status);
   if (m.data.type === 'live') { const follow = atBottom(); m.data.blocks.forEach(showAgent); tick(); if (follow) toBottom(); return; }

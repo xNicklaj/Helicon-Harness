@@ -251,7 +251,7 @@ describe("run recap card", () => {
 describe("webview script", () => {
   it("collapses a finished agent once and scrolls only a reader at the bottom", () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
-    const stub = (): any => ({ innerHTML: "", classList: { toggle() {} }, dataset: {}, children: [] as unknown[], addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], appendChild(c: unknown) { this.children.push(c); } });
+    const stub = (): any => ({ innerHTML: "", classList: { toggle() {} }, dataset: {}, children: [] as unknown[], setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], appendChild(c: unknown) { this.children.push(c); } });
     const log = stub();
     let handler: ((m: { data: unknown }) => void) | undefined;
     let scrolls = 0;
@@ -273,7 +273,7 @@ describe("webview script", () => {
 
   it("inserts the rendered HTML in the right kind of box", () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
-    const stub = () => ({ innerHTML: "", className: "", classList: { toggle() {} }, dataset: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
+    const stub = () => ({ innerHTML: "", className: "", classList: { toggle() {} }, dataset: {}, setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
     const appended: Array<ReturnType<typeof stub>> = [];
     const log = { ...stub(), appendChild: (el: ReturnType<typeof stub>) => appended.push(el) };
     let handler: ((m: { data: unknown }) => void) | undefined;
@@ -287,5 +287,111 @@ describe("webview script", () => {
     for (const type of ["approval.requested", "warning"]) handler!({ data: { type: "event", event: event(type, {}), html: `<p>${type}</p>` } });
     handler!({ data: { type: "event", event: event("lock.acquired", {}) } });
     expect(appended.map((el) => [el.className, el.innerHTML])).toEqual([["approval", "<p>approval.requested</p>"], ["msg", "<p>warning</p>"]]);
+  });
+});
+
+describe("message bar", () => {
+  const load = (showRaw = false) => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(html(showRaw))![1]!;
+    const els = new Map<string, any>();
+    const stub = (): any => {
+      const attrs: Record<string, string> = {};
+      return { innerHTML: "", textContent: "", value: "", placeholder: "", disabled: false, dataset: {}, handlers: {} as Record<string, () => void>, attrs, style: {}, scrollHeight: 0,
+        classList: { toggle() {} }, setAttribute: (k: string, v: string) => (attrs[k] = v), addEventListener(t: string, h: () => void) { this.handlers[t] = h; }, querySelector: () => null, querySelectorAll: () => [], appendChild() {} };
+    };
+    const get = (id: string) => { if (!els.has(id)) els.set(id, stub()); return els.get(id); };
+    const posted: any[] = [];
+    let handler: (m: { data: unknown }) => void;
+    const classes = new Set<string>();
+    const body = { classList: { toggle: (c: string) => (classes.delete(c) || classes.add(c), classes.has(c)) }, scrollHeight: 0 };
+    runInNewContext(script, {
+      acquireVsCodeApi: () => ({ postMessage: (m: unknown) => posted.push(m) }),
+      document: { getElementById: get, createElement: stub, body },
+      window: { addEventListener: (_: string, h: typeof handler) => (handler = h), scrollTo() {} },
+      setInterval: () => 0, Date,
+    });
+    const status = (state: string, extra: object = {}) => handler({ data: { type: "status", status: { state, text: "x", ...extra } } });
+    const type = (text: string) => { const p = get("prompt"); p.value = text; p.handlers.input!(); };
+    return { get, posted, status, type, classes, action: get("action"), prompt: get("prompt") };
+  };
+
+  it("disables Start run until the prompt has text", () => {
+    const { action, type, posted } = load();
+    expect(action.disabled).toBe(true);
+    type("   \n");
+    expect(action.disabled).toBe(true);
+    type("hi");
+    expect(action.disabled).toBe(false);
+    action.onclick();
+    expect(posted).toEqual([{ type: "start", prompt: "hi", attachments: [] }]);
+    expect(action.disabled).toBe(true);
+  });
+
+  it("shows one button: Cancel while working or waiting, Start otherwise, with the placeholder to match", () => {
+    const { action, prompt, status } = load();
+    expect([action.dataset.mode, prompt.placeholder]).toEqual(["start", "Send any prompt..."]);
+    for (const s of ["working", "waiting"]) {
+      status(s);
+      expect([action.dataset.mode, action.attrs["aria-label"], action.attrs.title, prompt.placeholder]).toEqual(["cancel", "Cancel run", "Cancel run", "Run in progress. You can draft the next prompt."]);
+      expect(action.disabled).toBe(false);
+    }
+    for (const s of ["idle", "done", "failed"]) {
+      status(s);
+      expect([action.dataset.mode, action.attrs["aria-label"], prompt.placeholder]).toEqual(["start", "Start run", "Send any prompt..."]);
+    }
+  });
+
+  it("posts cancel once, stays disabled until the run ends, and keeps the draft", () => {
+    const { action, status, type, posted, prompt } = load();
+    type("draft");
+    status("working");
+    action.onclick();
+    action.onclick();
+    expect(posted).toEqual([{ type: "cancel" }]);
+    expect(action.disabled).toBe(true);
+    status("working");
+    expect(action.disabled).toBe(true);
+    expect(prompt.value).toBe("draft");
+    status("done");
+    expect([action.dataset.mode, action.disabled]).toEqual(["start", false]);
+    status("working");
+    expect(action.disabled).toBe(false);
+  });
+
+  it("renders Cancel disabled when the status says it is already cancelling", () => {
+    const { action, status } = load();
+    status("working", { cancelling: true });
+    expect([action.dataset.mode, action.disabled]).toEqual(["cancel", true]);
+  });
+
+  it("starts the Raw toggle from the setting, flips it, and Roles posts roles", () => {
+    for (const on of [true, false]) {
+      const out = html(on);
+      expect(out).toContain(`id="rawbtn" class="tool" aria-pressed="${on}">Raw o${on ? "n" : "ff"}<`);
+      expect(out).not.toContain('id="raw"');
+      expect(out).not.toContain("Show raw");
+    }
+    const { get, classes, posted } = load(false);
+    const raw = get("rawbtn");
+    raw.onclick();
+    expect([raw.attrs["aria-pressed"], raw.textContent, classes.has("showraw")]).toEqual(["true", "Raw on", true]);
+    raw.onclick();
+    expect([raw.attrs["aria-pressed"], raw.textContent, classes.has("showraw")]).toEqual(["false", "Raw off", false]);
+    get("roles").onclick();
+    expect(posted).toEqual([{ type: "roles" }]);
+  });
+
+  it("labels icon buttons, wraps the toolbar, and uses theme colors only", () => {
+    const out = html(false);
+    for (const b of out.match(/<button id="(attach|action)"[^>]*>/g)!) expect(b).toMatch(/aria-label="[^"]+" title="[^"]+"/);
+    const css = /<style>([\s\S]*)<\/style>/.exec(out)![1]!;
+    const rules = /\/\* composer \*\/([\s\S]*)\/\* end composer \*\//.exec(css)![1]!.split("\n").filter((l) => l.trim());
+    expect(rules.length).toBeGreaterThan(10);
+    for (const r of rules) {
+      expect(r.match(/var\(--[\w-]+/g)?.every((v) => v.startsWith("var(--vscode-")) ?? true).toBe(true);
+      expect(r).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+    }
+    expect(css).toMatch(/#toolbar \{[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/#composer \{ position: sticky; bottom: 0/);
   });
 });

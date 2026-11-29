@@ -125,6 +125,9 @@ export class FeedPanel implements vscode.Disposable {
       case "cancel":
         this.session.cancel();
         break;
+      case "roles":
+        void vscode.commands.executeCommand("helicon.roles");
+        break;
     }
   }
 

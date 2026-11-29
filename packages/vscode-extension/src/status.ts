@@ -5,6 +5,8 @@ export interface Status {
   text: string;
   /** Epoch ms the current stage started; the feed counts up from it. Unset once the run is over. */
   since?: number;
+  /** True from the user's cancel until the run ends, so a reopened panel shows Cancel already disabled. */
+  cancelling?: boolean;
 }
 
 const STAGES: Record<string, string> = {
@@ -23,11 +25,13 @@ export class RunStatus {
   private between = { text: "", since: 0 };
   private end?: Status;
   private started = 0;
+  private cancelling = false;
 
   apply(e: HarnessEvent): void {
     const d = e.data as Record<string, any>;
     const at = Date.parse(e.ts);
     const key = `${d.role} ${e.task} ${e.attempt}`;
+    if (e.type === "run.started" || e.type === "run.finished") this.cancelling = false;
     if (e.type === "run.started") {
       this.agents.clear();
       this.asks.clear();
@@ -56,6 +60,7 @@ export class RunStatus {
 
   respond(r: Response, now = Date.now()): void {
     if (r.type === "cancel") {
+      this.cancelling = true;
       this.asks.clear();
       this.agents.clear();
       this.between = { text: "Cancelling and rolling back", since: now };
@@ -65,6 +70,11 @@ export class RunStatus {
   }
 
   get current(): Status {
+    const s = this.base();
+    return this.cancelling ? { ...s, cancelling: true } : s;
+  }
+
+  private base(): Status {
     if (this.end) return this.end;
     if (!this.started) return { state: "idle", text: "" };
     const [ask] = this.asks.values();
