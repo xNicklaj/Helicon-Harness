@@ -7,7 +7,7 @@ type El = { innerHTML: string; [k: string]: unknown };
 /** Runs the webview script with minimal DOM stubs; returns a function that dispatches an event and yields the appended element. */
 function webview() {
   const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1];
-  const stub = (): El => ({ innerHTML: "", classList: { toggle() {} }, dataset: {}, querySelector: () => null, querySelectorAll: () => [] });
+  const stub = (): El => ({ innerHTML: "", classList: { toggle() {} }, dataset: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
   const appended: El[] = [];
   const log = { ...stub(), appendChild: (el: El) => appended.push(el) };
   let handler: ((m: { data: unknown }) => void) | undefined;

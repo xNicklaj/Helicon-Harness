@@ -39,7 +39,7 @@ export function html(showRaw: boolean): string {
 <label id="raw-toggle"><input type="checkbox" id="raw" ${showRaw ? "checked" : ""}>Show raw</label>
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>
-<div id="composer"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Describe what you want built…" aria-label="Request"></textarea>
+<div id="composer"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Describe what you want built… (Ctrl+V pastes an image)" aria-label="Request"></textarea>
 <button id="attach" class="secondary" aria-label="Attach files">Attach files</button><button id="send">Start run</button><button id="cancel" class="secondary">Cancel run</button></div>
 <script>
 const vscode = acquireVsCodeApi();
@@ -49,9 +49,15 @@ let attachments = [];
 function renderAttachments() {
   const list = document.getElementById('attachments');
   list.innerHTML = attachments.map((p, i) => '<li><span>' + esc(p) + '</span><button class="secondary" data-remove="' + i + '" aria-label="Remove attachment">×</button></li>').join('');
-  list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { attachments.splice(Number(b.dataset.remove), 1); renderAttachments(); });
+  list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { for (const path of attachments.splice(Number(b.dataset.remove), 1)) vscode.postMessage({ type: 'discard', path }); renderAttachments(); });
 }
 document.getElementById('attach').onclick = () => vscode.postMessage({ type: 'attach' });
+document.getElementById('prompt').addEventListener('paste', async (e) => {
+  const images = [...e.clipboardData.items].filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
+  if (!images.length || e.clipboardData.types.includes('text/plain')) return; // text pastes as usual, even when it comes with a picture of itself
+  e.preventDefault();
+  for (const f of images) vscode.postMessage({ type: 'paste', data: new Uint8Array(await f.arrayBuffer()) });
+});
 document.getElementById('send').onclick = () => { const p = document.getElementById('prompt'); if (p.value.trim()) { vscode.postMessage({ type: 'start', prompt: p.value, attachments }); attachments = []; renderAttachments(); } p.value=''; };
 document.getElementById('cancel').onclick = () => vscode.postMessage({ type: 'cancel' });
 const LABELS = { 'route.decided': ['Council', 'routing'], 'scan.completed': ['Council', 'project scan'], 'plan.proposed': ['Council', 'planning'],

@@ -3,6 +3,7 @@ import type { HarnessEvent } from "@helicon/core";
 import type { HarnessSession } from "./session.js";
 import { RunStatus } from "./status.js";
 import { html } from "./feedHtml.js";
+import { discardPasted, prunePasted, savePasted } from "./pasted.js";
 
 /**
  * Studio feed (§2b): run events as messages from the team, with approval
@@ -13,7 +14,11 @@ export class FeedPanel implements vscode.Disposable {
   private subs: vscode.Disposable[] = [];
   private status = new RunStatus();
 
-  constructor(private session: HarnessSession) {
+  constructor(
+    private session: HarnessSession,
+    private pasteDir: string,
+  ) {
+    prunePasted(pasteDir);
     this.subs.push(
       session.onEvent((e) => {
         this.status.apply(e);
@@ -52,9 +57,23 @@ export class FeedPanel implements vscode.Disposable {
     switch (m.type) {
       case "start": {
         const attachments = Array.isArray(m.attachments) ? m.attachments.filter((a): a is string => typeof a === "string") : [];
-        await this.session.start(String(m.prompt), attachments).catch((e) => vscode.window.showErrorMessage(String(e.message ?? e)));
+        await this.session
+          .start(String(m.prompt), attachments)
+          .catch((e) => vscode.window.showErrorMessage(String(e.message ?? e)))
+          .finally(() => attachments.forEach((a) => discardPasted(this.pasteDir, a))); // the run staged its own copies
         break;
       }
+      case "paste":
+        try {
+          const path = savePasted(this.pasteDir, m.data);
+          void this.panel?.webview.postMessage({ type: "attached", paths: [path] });
+        } catch (e) {
+          void vscode.window.showWarningMessage(`Helicon: ${(e as Error).message}`);
+        }
+        break;
+      case "discard":
+        discardPasted(this.pasteDir, String(m.path));
+        break;
       case "attach": {
         const picked = await vscode.window.showOpenDialog({ canSelectMany: true });
         if (picked?.length) void this.panel?.webview.postMessage({ type: "attached", paths: picked.map((u) => u.fsPath) });
