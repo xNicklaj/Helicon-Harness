@@ -83,4 +83,7 @@ export interface HarnessConfig {
   dirty_tree: "refuse" | "snapshot";
   summarize_failures: boolean;
   keep_refs_days: number;
+  /** Hermes warns when a task uses more than this multiple of the usual tokens for its kind. */
+  soft_budget_factor?: number;
+  retention?: { compress_after_days: number; cap_mb?: number };
 }

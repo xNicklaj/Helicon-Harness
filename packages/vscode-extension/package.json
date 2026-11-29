@@ -5,33 +5,87 @@
   "version": "0.1.0",
   "publisher": "helicon",
   "private": true,
-  "engines": { "vscode": "^1.90.0" },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
   "main": "dist/extension.js",
-  "activationEvents": ["onStartupFinished"],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
-      { "command": "helicon.run", "title": "Helicon: Start a run" },
-      { "command": "helicon.cancel", "title": "Helicon: Cancel the active run" },
-      { "command": "helicon.openFeed", "title": "Helicon: Open studio feed" },
-      { "command": "helicon.roles", "title": "Helicon: Roles" },
-      { "command": "helicon.history", "title": "Helicon: History" },
-      { "command": "helicon.whyChanged", "title": "Helicon: Why did this change?" }
+      {
+        "command": "helicon.run",
+        "title": "Helicon: Start a run"
+      },
+      {
+        "command": "helicon.cancel",
+        "title": "Helicon: Cancel the active run"
+      },
+      {
+        "command": "helicon.openFeed",
+        "title": "Helicon: Open studio feed"
+      },
+      {
+        "command": "helicon.roles",
+        "title": "Helicon: Roles"
+      },
+      {
+        "command": "helicon.history",
+        "title": "Helicon: History"
+      },
+      {
+        "command": "helicon.whyChanged",
+        "title": "Helicon: Why did this change?"
+      },
+      {
+        "command": "helicon.tokens",
+        "title": "Helicon: Token dashboard"
+      }
     ],
     "viewsContainers": {
-      "activitybar": [{ "id": "helicon", "title": "Helicon", "icon": "media/helicon.svg" }]
+      "activitybar": [
+        {
+          "id": "helicon",
+          "title": "Helicon",
+          "icon": "media/helicon.svg"
+        }
+      ]
     },
     "views": {
-      "helicon": [{ "id": "helicon.tasks", "name": "Tasks" }]
+      "helicon": [
+        {
+          "id": "helicon.tasks",
+          "name": "Tasks"
+        }
+      ]
     },
     "menus": {
-      "editor/context": [{ "command": "helicon.whyChanged", "group": "navigation@99" }]
+      "editor/context": [
+        {
+          "command": "helicon.whyChanged",
+          "group": "navigation@99"
+        }
+      ]
     },
     "configuration": {
       "title": "Helicon Harness",
       "properties": {
-        "helicon.claudePath": { "type": "string", "default": "claude", "description": "Path to the claude CLI." },
-        "helicon.agyPath": { "type": "string", "default": "agy", "description": "Path to the agy CLI." },
-        "helicon.showRaw": { "type": "boolean", "default": false, "description": "Show the raw event under every studio message." }
+        "helicon.claudePath": {
+          "type": "string",
+          "default": "claude",
+          "description": "Path to the claude CLI."
+        },
+        "helicon.agyPath": {
+          "type": "string",
+          "default": "agy",
+          "description": "Path to the agy CLI."
+        },
+        "helicon.showRaw": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show the raw event under every studio message."
+        }
       }
     }
   },
@@ -39,6 +93,13 @@
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
-  "dependencies": { "@helicon/core": "0.1.0" },
-  "devDependencies": { "@types/vscode": "^1.90.0", "@types/node": "^22.10.0", "esbuild": "^0.25.0", "typescript": "^5.9.0" }
+  "dependencies": {
+    "@helicon/core": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.90.0",
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
 }

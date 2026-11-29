@@ -67,6 +67,8 @@ export interface RunOutcome {
   turnUsage: UsageTotals;
   transcriptBlob?: string;
   durationMs: number;
+  /** Model string the CLI reported it actually served (init event). */
+  servedModel?: string;
   /** Seconds until a quota resets, when the CLI says so. */
   retryAfterS?: number;
   args: string[];

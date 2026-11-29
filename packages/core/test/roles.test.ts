@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BUILTIN_DEFAULTS, buildLadder, ConfigError, familyOf, loadConfig, resolveRole } from "../src/index.js";
+import { parseAgyModels, validateConfig, BUILTIN_DEFAULTS, buildLadder, ConfigError, familyOf, loadConfig, resolveRole } from "../src/index.js";
 import { tmp } from "./helpers.js";
 
 const cfg = BUILTIN_DEFAULTS;
@@ -70,5 +70,20 @@ describe("roles", () => {
     expect(l.provenance["roles.planner.tier"]).toBe("builtin");
     expect(l.config.accounts.claude.max_concurrency).toBe(1);
     expect(l.config.accounts.claude.backoff_initial_s).toBe(60);
+  });
+});
+
+describe("validation and model discovery", () => {
+  it("parses agy model listings", () => {
+    expect(parseAgyModels("Available models:\n  gemini-4-argon (default)\n  gemini-4-hydrogen-xhigh\n  claude-opus-5-5\n")).toEqual(["gemini-4-argon", "gemini-4-hydrogen-xhigh", "claude-opus-5-5"]);
+    expect(parseAgyModels(JSON.stringify([{ id: "gemini-4-carbon" }]))).toEqual(["gemini-4-carbon"]);
+  });
+
+  it("flags chains with no usable model and paused accounts", () => {
+    const issues = validateConfig(BUILTIN_DEFAULTS, { available: { claude: ["opus", "sonnet", "haiku"], agy: [] }, paused: ["claude"] });
+    expect(issues.some((i) => i.level === "error" && i.path === "roles.scanner")).toBe(true);
+    expect(issues.some((i) => i.level === "error" && i.path.startsWith("roles.reviewer (reviewing claude)"))).toBe(true);
+    expect(issues.some((i) => i.level === "warning" && i.path === "roles.planner")).toBe(true);
+    expect(validateConfig(BUILTIN_DEFAULTS).filter((i) => i.level === "error")).toEqual([]);
   });
 });

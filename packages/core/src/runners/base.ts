@@ -109,6 +109,7 @@ export abstract class BaseRunner implements CliRunner {
       transcriptBlob,
       durationMs: res.durationMs,
       args: inv.args,
+      servedModel: typeof acc.initEvent?.model === "string" ? acc.initEvent.model : undefined,
     };
 
     const resultText = [acc.finalText, typeof acc.resultEvent?.result === "string" ? acc.resultEvent.result : "", res.stderr].join("\n");

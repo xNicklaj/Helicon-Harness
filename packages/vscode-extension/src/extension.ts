@@ -5,6 +5,7 @@ import { TaskTree } from "./tasks.js";
 import { MainCheckoutWatcher } from "./watcher.js";
 import { showRoles } from "./roles.js";
 import { showHistory, whyChanged } from "./history.js";
+import { showTokens } from "./tokens.js";
 
 let session: HarnessSession | undefined;
 
@@ -36,6 +37,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("helicon.roles", () => showRoles(session!)),
     vscode.commands.registerCommand("helicon.history", () => showHistory(session!)),
     vscode.commands.registerCommand("helicon.whyChanged", () => whyChanged(session!)),
+    vscode.commands.registerCommand("helicon.tokens", () => showTokens(session!)),
   );
 }
 

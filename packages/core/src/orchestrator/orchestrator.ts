@@ -16,6 +16,7 @@ import type { Project } from "./project.js";
 import { askUser, runChecks, runTask, type TaskOutcome } from "./task-loop.js";
 import { Journals } from "../personas/journal.js";
 import { executeDag } from "../scheduler/dag.js";
+import { hermes } from "../personas/personas.js";
 
 export interface RunRequestInput {
   prompt: string;
@@ -90,10 +91,13 @@ export class Orchestrator {
     this.controllers.set(runId, controller);
     const usage: HarnessEvent[] = [];
     const resolved: Record<string, string> = {};
+    const kinds = new Map<string, string>();
     const unsub = this.bus.subscribe((e) => {
       if (e.run !== runId) return;
       if (e.type === "usage.recorded") usage.push(e);
       if (e.type === "attempt.resolved") resolved[`${e.task}#${e.attempt}`] = String(e.data.outcome);
+      if (e.type === "task.queued") kinds.set(String(e.task), String((e.data.spec as TaskSpec).kind));
+      if (e.type === "task.finished" && e.data.status === "merged") this.checkBudget(runId, String(e.task), kinds.get(String(e.task)) ?? "code", usage);
     });
     const summary = (status: RunSummary["status"], extra: Partial<RunSummary> = {}): RunSummary => ({
       runId,
@@ -180,6 +184,29 @@ export class Orchestrator {
       this.controllers.delete(runId);
       this.contexts.delete(runId);
     }
+  }
+
+  /**
+   * Soft budget (§7a Totals): Hermes warns when a task used well above the
+   * usual tokens for its kind. Warning only; never stops a run.
+   */
+  private checkBudget(runId: string, task: string, kind: string, usage: HarnessEvent[]): void {
+    const total = usage.filter((e) => e.task === task).reduce((a, e) => a + Number(e.data.input_tokens ?? 0) + Number(e.data.output_tokens ?? 0), 0);
+    const file = join(this.project.stateDir, "token-stats.json");
+    const stats: Record<string, number[]> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+    const prev = stats[kind] ?? [];
+    if (prev.length >= 3) {
+      const sorted = [...prev].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)]!;
+      const factor = this.project.layered.config.soft_budget_factor ?? 2;
+      if (median > 0 && total > factor * median) {
+        const ratio = total / median;
+        this.bus.emit({ type: "warning", run: runId, task, data: { message: `task used ${total} tokens, ${ratio.toFixed(1)}x the usual ${median} for ${kind} tasks`, budget: true } });
+        this.bus.emit({ type: "studio.message", run: runId, task, data: { persona: "Hermes", text: hermes.budget(ratio, kind), raw: "warning" } });
+      }
+    }
+    stats[kind] = [...prev, total].slice(-50);
+    writeFileSync(file, JSON.stringify(stats));
   }
 
   /** Read-only roles run in a throwaway worktree at the run base when worktrees are cheap. */

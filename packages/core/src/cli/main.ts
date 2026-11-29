@@ -13,6 +13,7 @@ import { createHarness } from "../harness.js";
 import type { HarnessEvent } from "../events/types.js";
 import { resolveRole } from "../roles/resolve.js";
 import { validateConfig } from "../roles/validate.js";
+import { queryAvailableModels } from "../roles/available.js";
 import { BUILTIN_DEFAULTS } from "../roles/defaults.js";
 import { HistoryLog } from "../history/log.js";
 import { HistoryIndex } from "../history/index-db.js";
@@ -44,8 +45,8 @@ const HELP = `harness — multi-model agent harness (orchestrates the official c
 
 Usage:
   harness run "<prompt>" [--project DIR] [--override FILE.yaml] [--verbose] [--yes]
-  harness roles [--project DIR]            resolved roles, model chains, provenance, validation
-  harness history verify|tail|stats|export [--project DIR] [--run ID] [--n N]
+  harness roles [--project DIR] [--check-models]   resolved roles, model chains, provenance, validation
+  harness history verify|tail|stats|export|compact [--project DIR] [--run ID] [--n N] [--csv] [--days N] [--cap-mb M]
   harness init [--project DIR] [--engine unity|unreal|none] [--vcs git|diversion]
   harness gc [--project DIR] [--days N]    delete harness refs older than N days
   harness spike [--claude BIN] [--agy BIN] [--out FILE]   Spike #0 probes (uses your subscriptions)
@@ -64,7 +65,7 @@ async function main(): Promise<number> {
     case "run":
       return cmdRun(project, args);
     case "roles":
-      return cmdRoles(project);
+      return cmdRoles(project, !!args["check-models"]);
     case "history":
       return cmdHistory(project, args);
     case "init":
@@ -175,7 +176,7 @@ async function handleApproval(bus: EventBus, e: HarnessEvent, rl: ReturnType<typ
   bus.respond({ type: "approval.granted", approvalId: id, choice: choices.find((c) => c.startsWith(a)) ?? choices[0] });
 }
 
-function cmdRoles(project: string): number {
+async function cmdRoles(project: string, checkModels: boolean): Promise<number> {
   const p = loadProject(project, new EventBus());
   const cfg = p.layered.config;
   const prov = p.layered.provenance;
@@ -192,7 +193,9 @@ function cmdRoles(project: string): number {
       }
     }
   }
-  const issues = validateConfig(cfg);
+  const available = checkModels ? await queryAvailableModels() : undefined;
+  if (available) console.log(colors.dim(`  usable models: ${Object.entries(available).map(([k, v]) => `${k}: ${v!.join(", ")}`).join(" | ") || "(no CLI found)"}`));
+  const issues = validateConfig(cfg, { available });
   for (const i of issues) console.log((i.level === "error" ? colors.red : colors.yellow)(`  ${i.level}: ${i.path}: ${i.message}`));
   for (const w of p.castWarnings) console.log(colors.yellow(`  persona: ${w}`));
   return issues.some((i) => i.level === "error") ? 1 : 0;
@@ -217,7 +220,28 @@ function cmdHistory(project: string, args: Args): number {
     return 0;
   }
   if (sub === "export") {
+    if (args.csv) {
+      const idx = new HistoryIndex(join(dir, "index.sqlite"));
+      idx.sync(log.entries());
+      const rows = idx.query<Record<string, unknown>>(`SELECT * FROM usage_with_outcome ${args.run ? "WHERE run = ?" : ""} ORDER BY seq`, ...(args.run ? [String(args.run)] : []));
+      const cols = rows[0] ? Object.keys(rows[0]) : [];
+      const q = (v: unknown) => (v === null || v === undefined ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+      process.stdout.write([cols.join(","), ...rows.map((r) => cols.map((c) => q(r[c])).join(","))].join("\n") + "\n");
+      idx.close();
+      return 0;
+    }
     for (const e of entries) process.stdout.write(JSON.stringify(e) + "\n");
+    return 0;
+  }
+  if (sub === "compact") {
+    // Retention: compress old raw blobs; optional size cap prunes the oldest. Events and hashes stay.
+    const r = p.layered.config.retention ?? { compress_after_days: 30 };
+    const days = Number(args.days ?? r.compress_after_days);
+    const capMb = args["cap-mb"] !== undefined ? Number(args["cap-mb"]) : r.cap_mb;
+    const compressed = log.blobs.compressOlderThan(days);
+    const pruned = capMb !== undefined ? log.blobs.pruneToCap(capMb * 1024 * 1024) : [];
+    log.append({ type: "retention.applied", ts: new Date().toISOString(), actor: "user", project: p.name, data: { compress_after_days: days, cap_mb: capMb, compressed, pruned } });
+    console.log(`compressed ${compressed} blob(s), pruned ${pruned.length}`);
     return 0;
   }
   if (sub === "stats") {

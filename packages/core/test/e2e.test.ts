@@ -263,6 +263,47 @@ describe("end to end (fake CLIs)", () => {
     h.close();
   });
 
+  it("turns final-review blockers into follow-up tasks when the user picks followup", async () => {
+    let resultAsks = 0;
+    const { repo, h, f, events } = setup(
+      {
+        router: [route],
+        scanner: [scan],
+        planner: [{ questions: [], tasks: [task("t1")] }, { questions: [], tasks: [task("fix-1", [], { files_in_scope: ["docs.md"], checks: ["lint"] })] }],
+        plan_reviewer: [{ findings: [], summary: "ok" }],
+        worker: [{ structured: done(), writes: { "feature.txt": "good" } }, { structured: done("docs"), writes: { "docs.md": "documented" } }],
+        reviewer: [accept],
+        final_reviewer: [{ verdict: "reject", findings: [{ severity: "blocker", rationale: "No documentation was added." }], summary: "Missing docs." }, accept],
+      },
+      {},
+      {
+        result: (e, h) => {
+          resultAsks++;
+          expect(e.data.choices).toEqual(resultAsks === 1 ? ["approve", "reject", "followup"] : ["approve", "reject"]);
+          h.bus.respond({ type: "approval.granted", approvalId: String(e.data.approvalId), choice: resultAsks === 1 ? "followup" : "approve" });
+        },
+      },
+    );
+    const s = await h.orchestrator.run({ prompt: "Add the feature with docs" });
+    expect(s.status).toBe("promoted");
+    expect(s.merged.sort()).toEqual(["fix-1", "t1"]);
+    expect(readFileSync(join(repo, "docs.md"), "utf8")).toBe("documented");
+    expect(f.calls().filter((c) => c.role === "final_reviewer")).toHaveLength(2);
+    expect(events.filter((e) => e.type === "final_review.completed")).toHaveLength(2);
+    h.close();
+  });
+
+  it("notices when an alias starts serving a new model (the persona stays)", async () => {
+    const { h, events } = setup({ router: [route], scanner: [scan], planner: [{ questions: [], tasks: [] }], plan_reviewer: [{ findings: [], summary: "ok" }] });
+    // first run records what each alias served; fake init reports the alias itself
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(h.project.stateDir, "served-models.json"), JSON.stringify({ "haiku@claude": "claude-haiku-4" }));
+    await h.orchestrator.run({ prompt: "nothing" });
+    const changed = events.find((e) => e.type === "model.changed");
+    expect(changed?.data).toMatchObject({ persona: "Thalia", from: "claude-haiku-4", to: "haiku" });
+    h.close();
+  });
+
   it("refuses to start on a dirty tree", async () => {
     const { repo, h } = setup({});
     const { writeFileSync } = await import("node:fs");

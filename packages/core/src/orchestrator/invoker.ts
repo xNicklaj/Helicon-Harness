@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EventBus } from "../events/bus.js";
 import { harnessMcpEntry, type McpSpec } from "../mcp/harness-mcp.js";
@@ -156,6 +156,7 @@ export class RoleInvoker {
     const runner = this.runners[model.cli];
     let outcome = await runner.run({ ...base, prompt: o.prompt });
     this.ingestMcpEvents(eventsFile, o.ids);
+    this.noteServedModel(persona.name, model, outcome.servedModel, o.ids);
 
     const fail = (kind: "infra" | "invalid" | "cancelled" | "unsafe", error: string) =>
       ({ ok: false as const, kind, error, model, effort, outcome, persona: persona.name });
@@ -188,6 +189,22 @@ export class RoleInvoker {
     if (!check.ok) return fail("invalid", `schema: ${check.errors.join("; ")}`);
     this.pool.succeeded(model.cli);
     return { ok: true, value: check.value, model, effort, outcome, persona: persona.name };
+  }
+
+  /** Alias upgrades keep the person; the history records the model change (§2b). */
+  private noteServedModel(persona: string, model: ModelEntry, served: string | undefined, ids: RunIds): void {
+    if (!served || persona.startsWith("Guest")) return;
+    const file = join(this.project.stateDir, "served-models.json");
+    const seen: Record<string, string> = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+    const key = `${model.id}@${model.cli}`;
+    const prev = seen[key];
+    if (prev === served) return;
+    seen[key] = served;
+    writeFileSync(file, JSON.stringify(seen, null, 2));
+    if (prev) {
+      this.bus.emit({ type: "model.changed", ...ids, data: { persona, alias: key, from: prev, to: served } });
+      this.bus.emit({ type: "studio.message", ...ids, data: { persona: "Hermes", text: `${key} now serves ${served} (was ${prev}). ${persona} came back from training.`, raw: "model.changed" } });
+    }
   }
 
   private mcpFor(o: InvokeOptions<SchemaName>, commands: string[], cli: CliName): { servers: Record<string, McpServerSpec>; allowed: string[]; eventsFile?: string } {

@@ -67,4 +67,6 @@ export const BUILTIN_DEFAULTS: HarnessConfig = {
   dirty_tree: "refuse",
   summarize_failures: true,
   keep_refs_days: 14,
+  soft_budget_factor: 2,
+  retention: { compress_after_days: 30 },
 };

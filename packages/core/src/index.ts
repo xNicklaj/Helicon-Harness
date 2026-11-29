@@ -41,3 +41,4 @@ export * from "./util/exec.js";
 export * from "./util/ids.js";
 export * from "./util/async.js";
 export * from "./util/hash.js";
+export * from "./roles/available.js";
