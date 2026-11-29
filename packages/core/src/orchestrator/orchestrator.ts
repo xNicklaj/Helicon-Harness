@@ -156,10 +156,11 @@ export class Orchestrator {
       let final: FinalReview | undefined;
       const maxFollow = p.layered.config.final_review.max_followup_rounds;
       for (let round = 0; ; round++) {
-        final = ctx.merged.size ? await this.finalReview(ctx, tasks) : undefined;
+        const fr = ctx.merged.size ? await this.finalReview(ctx, tasks) : {};
+        final = fr.review;
         const blockers = final?.findings.filter((f) => f.severity === "blocker") ?? [];
         const choices = blockers.length && round < maxFollow ? ["approve", "reject", "followup"] : ["approve", "reject"];
-        const decision = await this.requestResultApproval(ctx, tasks, outcomes, final, choices, usage, resolved);
+        const decision = await this.requestResultApproval(ctx, tasks, outcomes, final, choices, usage, resolved, fr.failure);
         if (decision.choice === "followup") {
           const extra = await this.followups(ctx, tasks, final!);
           if (extra.length) {
@@ -431,14 +432,14 @@ export class Orchestrator {
     return count.gemini > count.claude ? "gemini" : "claude";
   }
 
-  private async finalReview(ctx: RunContext, tasks: TaskSpec[]): Promise<FinalReview | undefined> {
+  private async finalReview(ctx: RunContext, tasks: TaskSpec[]): Promise<{ review?: FinalReview; failure?: string }> {
     const vcs = this.project.vcs;
     const tip = await vcs.integrationTip(ctx.run);
     const diff = await vcs.diff(ctx.run.base, tip);
     const checkNames = [...new Set(tasks.flatMap((t) => t.checks ?? []))];
     const r = await this.withThrowaway(ctx, tip, "final-review", async (env) => {
       const checks = await runChecks(ctx, checkNames, env.dir);
-      const res = await this.invoker.invoke({
+      const call = () => this.invoker.invoke({
         role: "final_reviewer",
         schema: "final_review",
         prompt: finalReviewPrompt({ request: ctx.request, tasks, diff, checks }),
@@ -449,15 +450,20 @@ export class Orchestrator {
         ids: ids(ctx),
         signal: ctx.signal,
       });
+      let res = await call();
+      if (!res.ok && res.kind === "infra") {
+        this.bus.emit({ type: "warning", run: ctx.run.runId, data: { message: `final review failed (infrastructure), retrying once: ${res.error}` } });
+        res = await call();
+      }
       return { res, checks };
     });
     if (!r.res.ok) {
       if (r.res.kind === "cancelled") throw new CancelledError();
       this.bus.emit({ type: "warning", run: ctx.run.runId, data: { message: `final review failed: ${r.res.error}` } });
-      return undefined;
+      return { failure: r.res.error };
     }
     this.bus.emit({ type: "final_review.completed", actor: "agent:final_reviewer", run: ctx.run.runId, data: { ...r.res.value, reviewer: r.res.model.id, persona: r.res.persona, checks: r.checks.map((c) => ({ preset: c.preset, exit_code: c.exit_code })), integration: tip } });
-    return r.res.value;
+    return { review: r.res.value };
   }
 
   private async followups(ctx: RunContext, tasks: TaskSpec[], review: FinalReview): Promise<TaskSpec[]> {
@@ -468,7 +474,7 @@ export class Orchestrator {
     return extra;
   }
 
-  private async requestResultApproval(ctx: RunContext, tasks: TaskSpec[], outcomes: Map<string, TaskOutcome>, final: FinalReview | undefined, choices: string[], usage: HarnessEvent[], resolved: Record<string, string>): Promise<{ choice: string; feedback?: string }> {
+  private async requestResultApproval(ctx: RunContext, tasks: TaskSpec[], outcomes: Map<string, TaskOutcome>, final: FinalReview | undefined, choices: string[], usage: HarnessEvent[], resolved: Record<string, string>, finalReviewError?: string): Promise<{ choice: string; feedback?: string }> {
     const vcs = this.project.vcs;
     const tip = await vcs.integrationTip(ctx.run);
     const files = await vcs.changedFiles(ctx.run.base, tip);
@@ -485,6 +491,7 @@ export class Orchestrator {
         files,
         tasks: tasks.map((t) => ({ id: t.id, goal: t.goal, outcome: outcomes.get(t.id)?.status ?? "not_run", sha: ctx.merged.get(t.id)?.sha, attempts: ctx.merged.get(t.id)?.attempts })),
         final_review: final,
+        final_review_error: finalReviewError,
         tokens: tokenSummary(usage, resolved),
       },
     });

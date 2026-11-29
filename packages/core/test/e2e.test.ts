@@ -342,6 +342,52 @@ describe("end to end (fake CLIs)", () => {
     h.close();
   });
 
+  const frScenario = (final_reviewer: unknown[]) => ({
+    router: [route],
+    scanner: [scan],
+    planner: [{ questions: [], tasks: [task("t1")] }],
+    plan_reviewer: [{ findings: [], summary: "ok" }],
+    worker: [{ structured: done(), writes: { "feature.txt": "good" } }],
+    reviewer: [accept],
+    final_reviewer,
+  });
+  const resultAsk = (events: HarnessEvent[]) => events.find((e) => e.type === "approval.requested" && e.data.kind === "result")!;
+  const retryWarnings = (events: HarnessEvent[]) => events.filter((e) => e.type === "warning" && String(e.data.message).includes("retrying once"));
+
+  it("retries the final review once after an infrastructure failure and uses its result", async () => {
+    const { h, f, events } = setup(frScenario([{ cliError: "failed to start conversation" }, accept]));
+    const s = await h.orchestrator.run({ prompt: "Add the feature" });
+    expect(s.status).toBe("promoted");
+    expect(f.calls().filter((c) => c.role === "final_reviewer")).toHaveLength(2);
+    expect(events.filter((e) => e.type === "final_review.completed")).toHaveLength(1);
+    expect(retryWarnings(events)).toHaveLength(1);
+    expect(resultAsk(events).data.final_review_error).toBeUndefined();
+    h.close();
+  });
+
+  it("reports final_review_error at approval after two infrastructure failures, and can still be approved", async () => {
+    const { h, f, events } = setup(frScenario([{ cliError: "empty conversation id" }, { cliError: "empty conversation id" }, accept]));
+    const s = await h.orchestrator.run({ prompt: "Add the feature" });
+    expect(s.status).toBe("promoted");
+    expect(f.calls().filter((c) => c.role === "final_reviewer")).toHaveLength(2);
+    const ask = resultAsk(events);
+    expect(String(ask.data.final_review_error)).toContain("empty conversation id");
+    expect(ask.data.final_review).toBeUndefined();
+    expect(ask.data.choices).toEqual(["approve", "reject"]);
+    expect(events.filter((e) => e.type === "final_review.completed")).toHaveLength(0);
+    h.close();
+  });
+
+  it("does not infra-retry an invalid final-review answer", async () => {
+    const { h, f, events } = setup(frScenario([{ structured: { bogus: true } }, { structured: { bogus: true } }, accept]));
+    await h.orchestrator.run({ prompt: "Add the feature" });
+    expect(retryWarnings(events)).toHaveLength(0);
+    // 2 = the invoker's own single resume on an invalid answer (pre-existing); the infra retry would make it 4
+    expect(f.calls().filter((c) => c.role === "final_reviewer")).toHaveLength(2);
+    expect(String(resultAsk(events).data.final_review_error)).toContain("schema");
+    h.close();
+  });
+
   it("notices when an alias starts serving a new model (the persona stays)", async () => {
     const { h, events } = setup({ router: [route], scanner: [scan], planner: [{ questions: [], tasks: [] }], plan_reviewer: [{ findings: [], summary: "ok" }] });
     // first run records what each alias served; fake init reports the alias itself
