@@ -4,6 +4,7 @@
 // Scenario: { "<role>": [response, ...] } consumed in order per role ("<role>@<cli>" first if present).
 // Response: { structured, writes: {path: content}, deletes: [path], quota: "text", exit, sleepMs,
 //             noResult, text, usage, modelUsage, cost, apiKeySource, hang,
+//             lines: [obj] printed verbatim after init (partial deltas, agy steps),
 //             cliError: "<text>" }   cliError: only an error result (no init, no session id), then exit 1
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, openSync, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -35,7 +36,7 @@ const arg = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : un
 const resume = arg("--resume") ?? arg("--conversation");
 const model = arg("--model");
 const keys = [`${role}@${cli}`, role, "default"];
-const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "modelUsage", "cost", "apiKeySource", "hang", "cliError"];
+const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "modelUsage", "cost", "apiKeySource", "hang", "cliError", "lines"];
 const raw = lock(() => {
   for (const k of keys) {
     const list = scenario[k];
@@ -61,6 +62,8 @@ if (resp.cliError) {
 }
 const session = resume ?? `sess-${role}-${Math.random().toString(16).slice(2, 8)}`;
 out({ type: "system", subtype: "init", session_id: session, model, apiKeySource: resp.apiKeySource ?? "none", tools: [] });
+
+for (const o of resp.lines ?? []) out(o);
 
 if (resp.hang) { setInterval(() => {}, 1000); await new Promise(() => {}); }
 if (resp.sleepMs) await new Promise((r) => setTimeout(r, resp.sleepMs));

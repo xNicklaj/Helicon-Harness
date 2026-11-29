@@ -25,6 +25,7 @@ export type EventType =
   | "escalation"
   | "cli.spawned"
   | "cli.event"
+  | "agent.live"
   | "cli.exited"
   | "cli.killed"
   | "tool.called"

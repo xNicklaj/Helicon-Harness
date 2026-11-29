@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { createHarness, type Harness, type HarnessEvent } from "@helicon/core";
+import { LiveAgents } from "./live.js";
 
 /** One harness per workspace folder, driven in-process (core is a library; the UI only subscribes). */
 export class HarnessSession implements vscode.Disposable {
@@ -7,6 +8,10 @@ export class HarnessSession implements vscode.Disposable {
   readonly events: HarnessEvent[] = [];
   private emitter = new vscode.EventEmitter<HarnessEvent>();
   readonly onEvent = this.emitter.event;
+  readonly live = new LiveAgents();
+  private liveEmitter = new vscode.EventEmitter<HarnessEvent>();
+  /** `agent.live` events, apart from `onEvent`: they come many times a second. */
+  readonly onLive = this.liveEmitter.event;
   activeRun?: string;
 
   constructor(readonly folder: vscode.WorkspaceFolder, extensionPath: string) {
@@ -19,12 +24,21 @@ export class HarnessSession implements vscode.Disposable {
     });
     this.harness.bus.subscribe((e) => {
       if (e.type === "cli.event" || e.type === "usage.turn") return; // too chatty for the feed
-      this.events.push(e);
-      if (this.events.length > 5000) this.events.splice(0, 1000);
+      if (e.type === "agent.live") {
+        // Only the start is replayed, to mark the block's place; its content comes from `live`.
+        if (this.live.apply(e)) this.keep(e);
+        return this.liveEmitter.fire(e);
+      }
+      this.keep(e);
       if (e.type === "run.started") this.activeRun = e.run;
       if (e.type === "run.finished") this.activeRun = undefined;
       this.emitter.fire(e);
     });
+  }
+
+  private keep(e: HarnessEvent): void {
+    this.events.push(e);
+    if (this.events.length > 5000) this.events.splice(0, 1000);
   }
 
   async start(prompt: string, attachments: string[] = []): Promise<void> {
@@ -40,5 +54,6 @@ export class HarnessSession implements vscode.Disposable {
   dispose(): void {
     this.harness.close();
     this.emitter.dispose();
+    this.liveEmitter.dispose();
   }
 }

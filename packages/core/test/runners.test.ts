@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, createHarness, DEFAULT_AGY_FLAVOR, EventBus, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
+import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, createHarness, DEFAULT_AGY_FLAVOR, EventBus, HistoryRecorder, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
 import { fakeClis, makeRepo, tmp } from "./helpers.js";
 
 const model = BUILTIN_DEFAULTS.models[1]!; // sonnet@claude
@@ -214,6 +215,70 @@ describe("agy stream", () => {
     expect(acc.turnUsage).toMatchObject({ input_tokens: 10, output_tokens: 2, cache_read_tokens: 7 });
     expect(events.filter((e) => e.type === "tool.called")).toHaveLength(1);
     expect(events.find((e) => e.type === "usage.turn")!.data).toMatchObject({ tool: "read_file", result_size: 3 });
+  });
+});
+
+describe("live events", () => {
+  const run = async (cli: "claude" | "agy", lines: object[]) => {
+    const f = fakeClis({ worker: [{ structured: done, lines }] });
+    const bus = new EventBus();
+    const live: Array<Record<string, unknown>> = [];
+    bus.subscribe((e) => e.type === "agent.live" && live.push(e.data));
+    const dir = tmp();
+    const history = new HistoryRecorder(bus, dir, { index: false });
+    const runner = cli === "claude" ? new ClaudeRunner(bus, { binary: f.claude, history: history.log }) : new AgyRunner(bus, { binary: f.agy, history: history.log });
+    const out = await runner.run(req({ dims: { persona: "Calliope" } }));
+    history.close();
+    const entries = [...history.log.entries()];
+    expect(out.status).toBe("ok");
+    expect(entries.map((e) => e.type)).not.toContain("agent.live");
+    expect(readFileSync(history.log.file, "utf8")).not.toContain("LIVE-ONLY");
+    expect(new Set(live.map((d) => d.agent)).size).toBe(1);
+    expect(live[0]).toMatchObject({ kind: "start", role: "worker", persona: "Calliope", model: "sonnet" });
+    expect(live.at(-1)).toMatchObject({ kind: "end", status: "ok" });
+    return { out, entries, steps: live.slice(1, -1).map(({ agent: _, ...d }) => d), transcript: history.log.blobs.get(out.transcriptBlob!)!.toString() };
+  };
+
+  it("streams Claude's text, real thinking, tool calls and output without persisting or counting them", async () => {
+    const part = (event: object) => ({ type: "stream_event", event, parent_tool_use_id: null });
+    const delta = (index: number, d: object) => part({ type: "content_block_delta", index, delta: d });
+    const { out, steps, transcript } = await run("claude", [
+      part({ type: "message_start", message: { id: "m0", usage: {} } }),
+      delta(0, { type: "thinking_delta", thinking: "" }),
+      delta(0, { type: "signature_delta", signature: "LIVE-ONLY sig" }),
+      delta(1, { type: "thinking_delta", thinking: "LIVE-ONLY thought" }),
+      delta(2, { type: "text_delta", text: "LIVE-ONLY text" }),
+      delta(3, { type: "input_json_delta", partial_json: "LIVE-ONLY json" }),
+      part({ type: "message_delta", usage: { input_tokens: 1, output_tokens: 1 } }),
+    ]);
+    expect(steps).toEqual([
+      { kind: "thinking", id: "m0:1", text: "LIVE-ONLY thought" },
+      { kind: "text", id: "m0:2", text: "LIVE-ONLY text" },
+      { kind: "tool", id: "tu_1", tool: "Read", arg: "x" },
+      { kind: "output", id: "tu_1", text: "file contents here", error: false },
+    ]);
+    expect(transcript).not.toContain("stream_event");
+    expect(out.turnUsage.input_tokens).toBe(201); // the partial message and the two full ones
+  });
+
+  it("streams agy's text and running tools", async () => {
+    const step = (s: object) => ({ event: "step_update", step_update: s });
+    const tool = { step_index: 5, step_type: "tool", tool_name: "run_command" };
+    const parameters = { CommandLine: "npm test" };
+    const { entries, steps } = await run("agy", [
+      step({ step_index: 4, state: "ACTIVE", step_type: "agent_response", text_delta: "LIVE-ONLY a" }),
+      step({ step_index: 4, state: "DONE", step_type: "agent_response", text_delta: "LIVE-ONLY b" }),
+      step({ ...tool, state: "ACTIVE", tool_info: { parameters } }),
+      step({ ...tool, state: "ERROR", tool_info: { parameters, error: { message: "y".repeat(5000) } } }),
+    ]);
+    expect(steps.slice(0, 5)).toEqual([
+      { kind: "text", id: "step_4", text: "LIVE-ONLY a" },
+      { kind: "text", id: "step_4", text: "LIVE-ONLY b" },
+      { kind: "tool", id: "step_5", tool: "run_command", arg: "npm test" },
+      { kind: "tool", id: "step_5", tool: "run_command", arg: "npm test" },
+      { kind: "output", id: "step_5", text: `${"y".repeat(2000)}…`, error: true },
+    ]);
+    expect(entries.filter((e) => e.type === "tool.called" && e.data.tool === "run_command")).toHaveLength(1);
   });
 });
 

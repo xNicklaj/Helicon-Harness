@@ -1,4 +1,5 @@
 import type { EventBus } from "../events/bus.js";
+import { newId } from "../util/ids.js";
 import type { RunIds, UsageTotals } from "./types.js";
 
 const QUOTA_RE = /usage limit|rate[ _-]?limit|quota|too many requests|\b429\b|resource[_ ]exhausted|limit reached|resets? (at|in)/i;
@@ -60,16 +61,37 @@ function fromAgy(ev: Ev): Ev[] {
     const info = (p.tool_info ?? {}) as { parameters?: unknown; output?: unknown; error?: { message?: string } };
     return [
       { type: "assistant", session_id, message: { content: [{ type: "tool_use", id, name: p.tool_name, input: info.parameters }] } },
-      { type: "user", session_id, message: { content: [{ type: "tool_result", tool_use_id: id, content: info.output ?? info.error?.message ?? "" }] } },
+      { type: "user", session_id, message: { content: [{ type: "tool_result", tool_use_id: id, content: info.output ?? info.error?.message ?? "", is_error: p.state === "ERROR" }] } },
     ];
   }
   return [{ type: name, session_id }];
 }
 
+/** Live-view limits: the screen shows an excerpt, the transcript keeps everything. */
+const MAX_LIVE_ARG = 300;
+const MAX_LIVE_OUTPUT = 2000;
+const MAIN_ARGS = ["file_path", "notebook_path", "command", "CommandLine", "pattern", "Pattern", "query", "Query", "url", "Url", "path", "Path"];
+
+const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
+
+/** The one argument that says what a tool call is about. */
+function mainArg(input: unknown): string {
+  const i = (input ?? {}) as Ev;
+  const v = MAIN_ARGS.map((k) => i[k]).find((x) => typeof x === "string") ?? Object.values(i).find((x) => typeof x === "string");
+  return clip(String(v ?? ""), MAX_LIVE_ARG);
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return content ? JSON.stringify(content) : "";
+  return content.map((c: Ev) => (typeof c?.text === "string" ? c.text : `[${String(c?.type)}]`)).join("\n");
+}
+
 /**
  * Parses a CLI's stream-json output (Claude Code's format; Antigravity's is
  * mapped onto the same fields by `fromAgy`). Emits `cli.event`,
- * `tool.called` and `usage.turn` events; keeps the raw transcript.
+ * `tool.called` and `usage.turn` events; keeps the raw transcript. `agent.live`
+ * events carry what the agent is doing right now, for screens only (never persisted).
  */
 export class StreamAccumulator {
   sessionId?: string;
@@ -94,7 +116,13 @@ export class StreamAccumulator {
     private ids: RunIds,
     private dims: Record<string, string | number | undefined>,
     private actor: `agent:${string}`,
+    /** Tells this invocation's `agent.live` events apart from those of agents running alongside it. */
+    private agent = newId("agent"),
   ) {}
+
+  live(data: Ev): void {
+    this.bus.emit({ type: "agent.live", actor: this.actor, ...this.ids, data: { agent: this.agent, ...data } });
+  }
 
   handleLine(line: string): void {
     let ev: Record<string, unknown> | undefined;
@@ -103,22 +131,37 @@ export class StreamAccumulator {
     } catch {
       if (line.trim()) this.nonJson.push(line);
     }
-    // Token-by-token deltas are read for usage only; they would swamp the transcript and the history.
+    // Token-by-token deltas stay out of the transcript and the history, which they would swamp.
     if (ev?.type === "stream_event") return this.handlePartial(ev);
     this.transcript.push(line);
     if (!ev || typeof ev !== "object") return;
+    if (ev.event === "step_update") this.liveAgy((ev.step_update ?? {}) as Ev);
     for (const e of typeof ev.event === "string" ? fromAgy(ev) : [ev]) this.handleEvent(e);
+  }
+
+  /** agy streams text in pieces (`DONE` carries the last one) and announces a tool while it runs. */
+  private liveAgy(p: Ev): void {
+    const id = `step_${p.step_index}`;
+    if (p.step_type === "agent_response" && typeof p.text_delta === "string" && p.text_delta) this.live({ kind: "text", id, text: p.text_delta });
+    // A finished tool step reaches the screen through the shared tool_use path.
+    if (p.step_type === "tool" && p.state === "ACTIVE") this.live({ kind: "tool", id, tool: String(p.tool_name), arg: mainArg((p.tool_info as Ev | undefined)?.parameters) });
   }
 
   /** An `assistant` event only has the starting output count; the final one arrives in `message_delta`. */
   private handlePartial(ev: Ev): void {
     const parent = (ev.parent_tool_use_id as string | null | undefined) ?? undefined;
-    const e = (ev.event ?? {}) as { type?: string; message?: { id: string; usage: Ev }; usage?: Ev };
+    const e = (ev.event ?? {}) as { type?: string; message?: { id: string; usage: Ev }; usage?: Ev; index?: number; delta?: Ev };
     if (e.type === "message_start" && e.message) {
       this.seenMessages.add(e.message.id); // so the `assistant` events don't count it
       this.open.set(parent, { ...e.message, results: this.pendingResults.splice(0) });
     }
     const m = this.open.get(parent);
+    if (e.type === "content_block_delta") {
+      // Thinking is often empty (only a signature arrives): show it when there are real words, never otherwise.
+      const kind = e.delta?.type === "text_delta" ? "text" : e.delta?.type === "thinking_delta" ? "thinking" : undefined;
+      const text = kind && e.delta?.[kind];
+      if (typeof text === "string" && text) this.live({ kind, id: `${m?.id ?? parent}:${e.index}`, text });
+    }
     if (e.type === "message_delta" && m) {
       this.open.delete(parent);
       this.countTurn(m.id, { ...m.usage, ...e.usage }, parent, m.results);
@@ -180,6 +223,7 @@ export class StreamAccumulator {
             ...this.ids,
             data: { tool: name, tool_use_id: c.id, input: c.input, parent_tool_use_id: parent, ...pick(this.dims, ["role", "model", "cli"]) },
           });
+          this.live({ kind: "tool", id: String(c.id), tool: name, arg: mainArg(c.input) });
         } else if (c.type === "text" && typeof c.text === "string") {
           this.finalText = c.text;
         }
@@ -202,6 +246,7 @@ export class StreamAccumulator {
           const tool = this.toolNames.get(String(c.tool_use_id)) ?? "unknown";
           const size = typeof c.content === "string" ? c.content.length : JSON.stringify(c.content ?? "").length;
           this.pendingResults.push({ tool, size });
+          this.live({ kind: "output", id: String(c.tool_use_id), text: clip(resultText(c.content), MAX_LIVE_OUTPUT), error: c.is_error === true });
         }
       }
     }

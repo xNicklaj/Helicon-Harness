@@ -64,6 +64,7 @@ export abstract class BaseRunner implements CliRunner {
     });
 
     const acc = new StreamAccumulator(this.bus, ids, { ...req.dims, cli: this.cli, model: req.model.id, family: req.model.family, effort: req.effort, role: req.role }, actor);
+    acc.live({ kind: "start", role: req.role, persona: req.dims.persona, model: req.model.id, effort: req.effort });
     const guard = new AbortController();
     const onOuterAbort = () => guard.abort("cancel");
     req.signal?.addEventListener("abort", onOuterAbort, { once: true });
@@ -193,6 +194,7 @@ export abstract class BaseRunner implements CliRunner {
         this.bus.emit({ type: "usage.mismatch", actor: "harness", ...ids, data: { turn_sum: a, result_total: b, cli: this.cli, role: req.role } });
       }
     }
+    acc.live({ kind: "end", status: outcome.status });
     this.bus.emit({
       type: "cli.exited",
       actor: "harness",

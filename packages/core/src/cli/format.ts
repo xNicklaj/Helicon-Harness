@@ -78,6 +78,6 @@ export function formatEvent(e: HarnessEvent, verbose = false): string | undefine
     case "usage.mismatch":
       return c.yellow(`${t}usage mismatch: turns ${d.turn_sum} vs result ${d.result_total}`);
     default:
-      return verbose && !["cli.event", "usage.turn", "tool.called", "usage.recorded", "vcs.action"].includes(e.type) ? c.dim(`${e.type} ${JSON.stringify(d).slice(0, 160)}`) : undefined;
+      return verbose && !["agent.live", "cli.event", "usage.turn", "tool.called", "usage.recorded", "vcs.action"].includes(e.type) ? c.dim(`${e.type} ${JSON.stringify(d).slice(0, 160)}`) : undefined;
   }
 }

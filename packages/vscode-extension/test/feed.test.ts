@@ -1,53 +1,201 @@
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
+import type { HarnessEvent } from "@helicon/core";
 import { html } from "../src/feedHtml.js";
+import { LiveAgents, MAX_STEPS, MAX_TEXT } from "../src/live.js";
+import { firstSentence, markdown, render } from "../src/render.js";
 
-type El = { innerHTML: string; [k: string]: unknown };
+const event = (type: string, data: object, actor = "harness") => ({ type, ts: "", actor, task: "t1", attempt: 1, data }) as HarnessEvent;
+const out = (type: string, data: object) => render(event(type, data))!;
+const approval = (data: object) => out("approval.requested", { approvalId: "a1", ...data });
 
-/** Runs the webview script with minimal DOM stubs; returns a function that dispatches an event and yields the appended element. */
-function webview() {
-  const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1];
-  const stub = (): El => ({ innerHTML: "", classList: { toggle() {} }, dataset: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
-  const appended: El[] = [];
-  const log = { ...stub(), appendChild: (el: El) => appended.push(el) };
-  let handler: ((m: { data: unknown }) => void) | undefined;
-  runInNewContext(script, {
-    acquireVsCodeApi: () => ({ postMessage() {} }),
-    document: { getElementById: (id: string) => (id === "log" ? log : stub()), createElement: stub, body: { classList: { toggle() {} }, scrollHeight: 0 } },
-    window: { addEventListener: (t: string, h: typeof handler) => { if (t === "message") handler = h; }, scrollTo() {} },
-    setInterval: () => 0,
-    Date,
+const result = (extra: object) =>
+  approval({
+    kind: "result", tasks: [{ id: "t1", outcome: "accepted" }], files: ["a.ts"], tokens: { total: 10, wasted: 1 },
+    base: "b", integration: "i", choices: ["approve", "reject"], ...extra,
   });
-  return (data: Record<string, unknown>): string => {
-    handler!({ data: { type: "event", event: { type: "approval.requested", ts: "", actor: "harness", data } } });
-    return appended.at(-1)!.innerHTML;
-  };
-}
 
-const result = (extra: object) => ({
-  approvalId: "a1", kind: "result", tasks: [{ id: "t1", outcome: "accepted" }], files: ["a.ts"], tokens: { total: 10, wasted: 1 },
-  base: "b", integration: "i", choices: ["approve", "reject"], ...extra,
+const task = (extra: object = {}) => ({ id: "t1", kind: "code", depends_on: [], goal: "Add the thing. Then more detail.\n\n- step", acceptance_criteria: ["tests pass"], ...extra });
+
+describe("markdown", () => {
+  it("renders paragraphs, lists, bold, inline code and code blocks", () => {
+    expect(markdown("One **two** `three`\nfour\n\nfive")).toBe("<p>One <strong>two</strong> <code>three</code><br>four</p><p>five</p>");
+    expect(markdown("Intro:\n- a\n  wrapped\n\n- b\nafter")).toBe("<p>Intro:</p><ul><li>a wrapped</li><li>b</li></ul><p>after</p>");
+    expect(markdown("3. c\n4) d")).toBe('<ol start="3"><li>c</li><li>d</li></ol>');
+    expect(markdown("```ts\n**x** < 1\n\n- y\n```\nz")).toBe("<pre><code>**x** &lt; 1\n\n- y</code></pre><p>z</p>");
+    expect(markdown("```\nunclosed")).toBe("<pre><code>unclosed</code></pre>");
+    expect(markdown(undefined)).toBe("");
+  });
+
+  it("leaves asterisks in code and globs alone", () => {
+    expect(markdown("`a ** b ** c` and src/**/*.ts, lib/**/*.js")).toBe("<p><code>a &#42;&#42; b &#42;&#42; c</code> and src/**/*.ts, lib/**/*.js</p>");
+  });
+
+  it("shows HTML and links as text", () => {
+    const o = markdown('<script>alert(1)</script> [x](javascript:alert(1)) <a href="https://e.test">y</a> https://e.test\n`<img src=x onerror=a()>`');
+    expect(o).not.toMatch(/<(script|a|img)\b/);
+    expect(o).toContain("&lt;script&gt;");
+    expect(o).toContain("[x](javascript:alert(1))");
+    expect(o).toContain("<code>&lt;img src=x onerror=a()&gt;</code>");
+  });
+});
+
+describe("firstSentence", () => {
+  it("takes the first sentence, skipping e.g. and file names", () => {
+    expect(firstSentence("Fix base.ts for agy, e.g. the id case. Then test.")).toBe("Fix base.ts for agy, e.g. the id case.");
+    expect(firstSentence("No full stop\n- a. b")).toBe("No full stop");
+    expect(firstSentence("x".repeat(300))).toHaveLength(200);
+  });
+});
+
+describe("feed messages", () => {
+  it("shows one block per planned task with the detail collapsed", () => {
+    for (const o of [out("plan.proposed", { tasks: [task(), task({ id: "t2", depends_on: ["t1"] })] }), approval({ kind: "plan", tasks: [task(), task({ id: "t2", depends_on: ["t1"] })] })]) {
+      expect(o.match(/class="task"/g)).toHaveLength(2);
+      expect(o).toContain("no dependencies");
+      expect(o).toContain("after t1");
+      expect(o).toContain("<p>Add the thing.</p><details><summary>");
+      expect(o).toContain("<li>tests pass</li>");
+      expect(o).not.toContain("<details open");
+    }
+    expect(out("plan.proposed", { respec: task({ id: "t1-respec" }) })).toContain("t1-respec");
+    expect(out("plan.proposed", { followups: [task({ id: "fix" })] })).toContain("1 follow-up task(s)");
+  });
+
+  it("puts a review's verdict before its summary and findings", () => {
+    const findings = [{ severity: "blocker", file: "a.ts", rationale: "broken" }];
+    for (const type of ["review.verdict", "final_review.completed", "plan.reviewed"]) {
+      const o = out(type, { verdict: "reject", summary: "Summary here", findings });
+      expect(o).toMatch(/class="verdict bad".*Summary here.*class="findings".*blocker.*<code>a\.ts<\/code>.*broken/s);
+    }
+    expect(out("plan.reviewed", { summary: "ok", findings: [] })).toContain("No blockers");
+  });
+
+  it("hides events the feed does not show, and survives malformed ones", () => {
+    expect(render(event("lock.acquired", {}))).toBeUndefined();
+    expect(render(event("cli.exited", { status: "ok" }))).toBeUndefined();
+    expect(out("escalation", {})).toContain("Could not display escalation");
+  });
+
+  it("only ever emits its own tags and attributes, whatever the event data says", () => {
+    const x = `"'><img src=x onerror=alert(1)></code></pre><a href="javascript:alert(1)">**\`<script>\`**`;
+    const hostile = task({ id: x, kind: x, depends_on: [x], goal: `${x}\n\`\`\`\n${x}`, acceptance_criteria: [x] });
+    const review = { verdict: x, summary: x, findings: [{ severity: x, file: x, tasks: [x], rationale: x }] };
+    const base = { persona: x, model: x, effort: x, status: x, reason: x, message: x, error: x };
+    const messages = [
+      ...["run.started", "task.finished", "attempt.started", "preset.ran", "studio.message", "run.promoted", "run.finished", "warning", "error", "cli.exited", "editor.action_required"].map((t) => out(t, { ...base, prompt: x, text: x, preset: x, cli: x, role: x })),
+      out("route.decided", { ...base, complexity: x, planning_tier: x, rationale: x }),
+      out("scan.completed", { ...base, engine: x, summary: x, versions: { [x]: x }, relevant_paths: [x] }),
+      out("escalation", { from: { tier: x }, to: { family: x, tier: x }, reason: x }),
+      out("plan.proposed", { tasks: [hostile] }),
+      ...["plan.reviewed", "review.verdict", "final_review.completed"].map((t) => out(t, review)),
+      approval({ kind: "plan", tasks: [hostile], unresolved: review.findings }),
+      result({ tasks: [{ id: x, outcome: x }], files: [x], tokens: { total: x, wasted: x }, final_review: review, choices: [x] }),
+      result({ final_review_error: x }),
+      approval({ kind: "questions", questions: [{ id: x, question: x, options: [x] }] }),
+      approval({ kind: x, message: x, choices: [x] }),
+    ];
+    const tags = /^<\/?(div|span|p|br|b|strong|small|code|pre|ul|ol|li|h3|details|summary|label|input|textarea|button)( (class|start|data-q|data-choice|data-diff|data-deny|data-done|placeholder|aria-label)(="[^"<>]*")?)*>$/;
+    for (const m of messages) for (const tag of m.match(/<[^>]*>?/g)!) expect(tag).toMatch(tags);
+  });
 });
 
 describe("feed result approval", () => {
   it("shows the escaped reason when the final review did not run, with choices intact", () => {
-    const out = webview()(result({ final_review_error: "boom <>&" }));
-    expect(out).toContain('<div class="bad">Final review did not run: boom &lt;&gt;&amp;</div>');
-    expect(out).not.toContain("boom <>");
-    expect(out).toContain('data-choice="approve"');
-    expect(out).toContain("data-deny>reject</button>");
+    const o = result({ final_review_error: "boom <>&" });
+    expect(o).toContain('<p class="bad">Final review did not run: boom &lt;&gt;&amp;</p>');
+    expect(o).toContain('data-choice="approve"');
+    expect(o).toContain("data-deny>reject</button>");
+    expect(o).not.toContain('data-choice="reject"');
   });
 
-  it("renders findings and no notice when the final review ran", () => {
-    const out = webview()(result({ final_review: { findings: [{ severity: "major", rationale: "missing test" }] }, final_review_error: "ignored" }));
-    expect(out).toContain("<div>[major] missing test</div>");
-    expect(out).not.toContain("Final review did not run");
+  it("renders the review and no notice when the final review ran", () => {
+    const o = result({ final_review: { verdict: "accept", summary: "fine", findings: [{ severity: "suggestion", rationale: "missing test" }] }, final_review_error: "ignored" });
+    expect(o).toContain("missing test");
+    expect(o).not.toContain("Final review did not run");
   });
 
-  it("shows neither notice nor findings when both are absent", () => {
-    const out = webview()(result({}));
-    expect(out).not.toContain("Final review did not run");
-    expect(out).not.toContain("[major]");
-    expect(out).toContain('</div><div class="meta">tokens 10, wasted 1</div>');
+  it("shows neither notice nor review when both are absent", () => {
+    const o = result({});
+    expect(o).not.toContain("Final review");
+    expect(o).toContain("tokens 10, wasted 1");
+  });
+});
+
+describe("live agent blocks", () => {
+  const live = (data: object) => ({ ...event("agent.live", { agent: "a", ...data }), ts: "2026-01-01T00:00:00.000Z" });
+
+  it("collects steps, sends only changes, and escapes everything", () => {
+    const x = "<img src=x onerror=a()>";
+    const agents = new LiveAgents();
+    expect(agents.apply(live({ kind: "start", role: x, persona: x, model: x }))).toBe(true);
+    agents.apply(live({ kind: "text", id: "s1", text: "Hel" }));
+    agents.apply(live({ kind: "text", id: "s1", text: `lo ${x}` }));
+    agents.apply(live({ kind: "thinking", id: "s2", text: x }));
+    agents.apply(live({ kind: "tool", id: "t", tool: x, arg: x }));
+    const [first] = agents.take();
+    expect(first!.steps.map((s) => s.id)).toEqual(["s1", "s2", "t"]);
+    expect(first!.steps[0]!.html).toContain("Hello &lt;img");
+    expect(agents.take()).toEqual([]);
+    agents.apply(live({ kind: "output", id: "t", text: x }));
+    const [next] = agents.take();
+    expect(next!.steps.map((s) => s.id)).toEqual(["t"]);
+    expect(next!.steps[0]!.html).toMatch(/^<details><summary>.*<pre>/);
+    expect(JSON.stringify([first, next, agents.snapshot("a")])).not.toContain("<img");
+    agents.apply(live({ kind: "end", status: "ok" }));
+    expect(agents.take()[0]).toMatchObject({ end: Date.parse("2026-01-01T00:00:00.000Z"), steps: [] });
+  });
+
+  it("caps the steps and text kept per agent", () => {
+    const agents = new LiveAgents();
+    agents.apply(live({ kind: "start" }));
+    for (let i = 0; i <= MAX_STEPS; i++) agents.apply(live({ kind: "tool", id: `t${i}`, tool: "Read", arg: "f" }));
+    expect(agents.take()[0]!.dropped).toEqual(["t0"]);
+    agents.apply(live({ kind: "text", id: "big", text: "z".repeat(MAX_TEXT * 2) }));
+    const block = agents.snapshot("a")!;
+    expect(block.steps).toHaveLength(MAX_STEPS);
+    expect(block.steps.at(-1)!.html).toBe(`<p>…${"z".repeat(MAX_TEXT - 1)}</p>`);
+  });
+});
+
+describe("webview script", () => {
+  it("collapses a finished agent once and scrolls only a reader at the bottom", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
+    const stub = (): any => ({ innerHTML: "", classList: { toggle() {} }, dataset: {}, children: [] as unknown[], addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], appendChild(c: unknown) { this.children.push(c); } });
+    const log = stub();
+    let handler: ((m: { data: unknown }) => void) | undefined;
+    let scrolls = 0;
+    const window = { innerHeight: 100, scrollY: 0, addEventListener: (_: string, h: typeof handler) => (handler = h), scrollTo: () => scrolls++ };
+    const body = { classList: { toggle() {} }, scrollHeight: 100 };
+    runInNewContext(script, { acquireVsCodeApi: () => ({ postMessage() {} }), document: { getElementById: (id: string) => (id === "log" ? log : stub()), createElement: stub, body }, window, setInterval: () => 0, Date });
+    const send = (extra: object) => handler!({ data: { type: "live", blocks: [{ agent: "a", head: "h", since: 0, steps: [{ id: "s", html: "x" }], dropped: [], ...extra }] } });
+    send({});
+    const el = log.children[0];
+    expect([el.open, scrolls]).toEqual([true, 1]);
+    body.scrollHeight = 1000; // the reader is now far from the bottom
+    send({ end: 65_000 });
+    expect([el.open, scrolls, log.children.length]).toEqual([false, 1, 1]);
+    expect(el.children[0].children[1].textContent).toBe("1:05");
+    el.open = true;
+    send({ end: 65_000 });
+    expect(el.open).toBe(true);
+  });
+
+  it("inserts the rendered HTML in the right kind of box", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
+    const stub = () => ({ innerHTML: "", className: "", classList: { toggle() {} }, dataset: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
+    const appended: Array<ReturnType<typeof stub>> = [];
+    const log = { ...stub(), appendChild: (el: ReturnType<typeof stub>) => appended.push(el) };
+    let handler: ((m: { data: unknown }) => void) | undefined;
+    runInNewContext(script, {
+      acquireVsCodeApi: () => ({ postMessage() {} }),
+      document: { getElementById: (id: string) => (id === "log" ? log : stub()), createElement: stub, body: { classList: { toggle() {} }, scrollHeight: 0 } },
+      window: { addEventListener: (t: string, h: typeof handler) => { if (t === "message") handler = h; }, scrollTo() {} },
+      setInterval: () => 0,
+      Date,
+    });
+    for (const type of ["approval.requested", "warning"]) handler!({ data: { type: "event", event: event(type, {}), html: `<p>${type}</p>` } });
+    handler!({ data: { type: "event", event: event("lock.acquired", {}) } });
+    expect(appended.map((el) => [el.className, el.innerHTML])).toEqual([["approval", "<p>approval.requested</p>"], ["msg", "<p>warning</p>"]]);
   });
 });

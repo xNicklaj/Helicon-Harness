@@ -3,6 +3,7 @@ import type { HarnessEvent } from "@helicon/core";
 import type { HarnessSession } from "./session.js";
 import { RunStatus } from "./status.js";
 import { html } from "./feedHtml.js";
+import { render } from "./render.js";
 import { describeAttachment, discardPasted, prunePasted, savePasted } from "./pasted.js";
 
 /**
@@ -13,6 +14,7 @@ export class FeedPanel implements vscode.Disposable {
   private panel?: vscode.WebviewPanel;
   private subs: vscode.Disposable[] = [];
   private status = new RunStatus();
+  private liveTimer?: NodeJS.Timeout;
 
   constructor(
     private session: HarnessSession,
@@ -25,6 +27,7 @@ export class FeedPanel implements vscode.Disposable {
         this.post(e);
         this.postStatus();
       }),
+      session.onLive((e) => this.onLive(e)),
       new vscode.Disposable(
         session.harness.bus.onResponse((r) => {
           this.status.respond(r);
@@ -48,8 +51,23 @@ export class FeedPanel implements vscode.Disposable {
     void this.panel?.webview.postMessage({ type: "status", status: this.status.current });
   }
 
+  /** A new block shows at once, in its place; changes to it are batched, a few screen updates a second. */
+  private onLive(e: HarnessEvent): void {
+    if (e.data.kind === "start") return this.post(e);
+    this.liveTimer ??= setTimeout(() => {
+      this.liveTimer = undefined;
+      const blocks = this.session.live.take();
+      if (blocks.length) void this.panel?.webview.postMessage({ type: "live", blocks });
+    }, 300);
+  }
+
   private post(e: HarnessEvent): void {
-    void this.panel?.webview.postMessage({ type: "event", event: e });
+    if (e.type === "agent.live") {
+      const block = this.session.live.snapshot(String(e.data.agent));
+      if (block) void this.panel?.webview.postMessage({ type: "live", blocks: [block] });
+      return;
+    }
+    void this.panel?.webview.postMessage({ type: "event", event: e, html: render(e) });
   }
 
   private attached(paths: string[]): void {
@@ -109,6 +127,7 @@ export class FeedPanel implements vscode.Disposable {
   }
 
   dispose(): void {
+    clearTimeout(this.liveTimer);
     this.panel?.dispose();
     for (const s of this.subs) s.dispose();
   }

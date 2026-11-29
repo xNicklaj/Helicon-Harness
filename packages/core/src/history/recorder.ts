@@ -5,7 +5,7 @@ import { HistoryIndex } from "./index-db.js";
 import type { Redactor } from "./redact.js";
 
 /** Events that are display-only noise and are not persisted. */
-const EPHEMERAL = new Set<string>([]);
+const EPHEMERAL = new Set<string>(["agent.live"]);
 
 /**
  * Persists every event on the bus (the event stream *is* the history).

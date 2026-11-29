@@ -91,6 +91,8 @@ export class WorkerDaemon {
   }
 
   private push(event: HarnessEvent): void {
+    // shortcut: the buffer is a file and live deltas are never persisted, so remote agents get no live view; add an unbuffered channel if needed.
+    if (event.type === "agent.live") return;
     const b: BufferedEvent = { seq: ++this.seq, jobId: this.currentJob, event };
     this.buffer.push(b);
     appendFileSync(this.bufferFile, JSON.stringify(b) + "\n");
