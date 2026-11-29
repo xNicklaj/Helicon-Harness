@@ -39,6 +39,8 @@ export class Journals {
     this.unsub = bus.subscribe((e) => {
       if (!e.run) return;
       if (!["review.verdict", "attempt.resolved", "attempt.started", "cli.spawned", "task.queued", "approval.denied"].includes(e.type)) return;
+      // askUser denials are not feedback on the work.
+      if (e.type === "approval.denied" && !["plan", "result"].includes(String(e.data?.kind))) return;
       let r = this.perRun.get(e.run);
       if (!r) this.perRun.set(e.run, (r = { events: [] }));
       r.events.push(e);

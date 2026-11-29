@@ -95,8 +95,9 @@ export async function handle(spec: McpSpec, msg: Json, log: (e: Json) => void): 
         return reply({ isError: true, content: [{ type: "text", text: `preset "${name}" is not allowed for this role` }] });
       }
       try {
+        const started_at = new Date().toISOString();
         const r = await runPreset(name, preset, (args.params ?? {}) as Json, { cwd: spec.cwd, builtins: spec.builtins });
-        log({ type: "preset.ran", preset: name, params: args.params ?? {}, exit_code: r.exit_code, duration_ms: r.duration_ms, output: r.output.slice(-20000), timed_out: r.timed_out });
+        log({ type: "preset.ran", preset: name, started_at, params: args.params ?? {}, exit_code: r.exit_code, duration_ms: r.duration_ms, output: r.output.slice(-20000), timed_out: r.timed_out });
         const text = `exit_code: ${r.exit_code}${r.timed_out ? " (timed out)" : ""}\n${r.output.slice(-30000)}`;
         return reply({ isError: r.exit_code !== 0, content: [{ type: "text", text }] });
       } catch (e) {

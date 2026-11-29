@@ -36,9 +36,10 @@ export async function runChecks(ctx: RunContext, names: string[], cwd: string, t
       continue;
     }
     const builtins = { project: ctx.project.yaml.project_file ? `${cwd}/${ctx.project.yaml.project_file}` : cwd };
+    const started_at = new Date().toISOString();
     const r = await runPreset(n, p, {}, { cwd, builtins, signal: ctx.signal });
     const blob = undefined;
-    ctx.bus.emit({ type: "preset.ran", ...ids(ctx, taskId, attempt), blobs: blob, data: { preset: n, argv: r.argv, exit_code: r.exit_code, duration_ms: r.duration_ms, output: r.output.slice(-20000), source: "harness" } });
+    ctx.bus.emit({ type: "preset.ran", ...ids(ctx, taskId, attempt), blobs: blob, data: { preset: n, started_at, argv: r.argv, exit_code: r.exit_code, duration_ms: r.duration_ms, output: r.output.slice(-20000), source: "harness" } });
     out.push({ preset: n, exit_code: r.exit_code, output: r.output });
   }
   return out;
@@ -447,7 +448,7 @@ export async function askUser(ctx: RunContext, task: string | undefined, kind: s
   const r = await ctx.bus.waitForResponse(approvalId, ctx.signal).catch(() => {
     throw new CancelledError();
   });
-  if (r.type === "approval.granted") return r.choice ?? choices[0]!;
-  if (r.type === "approval.denied") return choices.includes("abort") ? "abort" : choices.at(-1)!;
-  return choices[0]!;
+  const choice = r.type === "approval.granted" ? (r.choice ?? choices[0]!) : r.type === "approval.denied" ? (choices.includes("abort") ? "abort" : choices.at(-1)!) : choices[0]!;
+  ctx.bus.emit({ type: r.type === "approval.denied" ? "approval.denied" : "approval.granted", actor: "user", ...ids(ctx, task), data: { approvalId, kind, choice } });
+  return choice;
 }

@@ -311,7 +311,7 @@ export class Orchestrator {
         });
         if (resp.type === "answer.given") answers = { ...answers, ...resp.answers };
         else if (resp.type === "approval.denied") return undefined;
-        this.bus.emit({ type: "answer.given", actor: "user", run: ctx.run.runId, data: { answers } });
+        this.bus.emit({ type: "answer.given", actor: "user", run: ctx.run.runId, data: { approvalId, answers } });
         ({ plan, family } = await this.invokePlanner(ctx, route.planning_tier, planPrompt({ request: ctx.request, scan: ctx.scan, presets, answers, feedback, journal })));
       }
       this.bus.emit({ type: "plan.proposed", actor: "agent:planner", run: ctx.run.runId, data: { round: 0, tasks: plan.tasks, notes: plan.notes } });
@@ -373,11 +373,11 @@ export class Orchestrator {
         const okAll = edited.every((t) => validate("task_spec", t).ok) && checkPlanGraph(edited as TaskSpec[]).length === 0;
         if (okAll) final = edited as TaskSpec[];
       }
-      this.bus.emit({ type: "plan.approved", actor: "user", run: ctx.run.runId, data: { tasks: final, edited: final !== tasks } });
+      this.bus.emit({ type: "plan.approved", actor: "user", run: ctx.run.runId, data: { approvalId, tasks: final, edited: final !== tasks } });
       return { approved: true, tasks: final };
     }
     const feedback = r.type === "approval.denied" ? r.feedback : undefined;
-    this.bus.emit({ type: "approval.denied", actor: "user", run: ctx.run.runId, data: { kind: "plan", feedback } });
+    this.bus.emit({ type: "approval.denied", actor: "user", run: ctx.run.runId, data: { approvalId, kind: "plan", feedback } });
     return { approved: false, feedback };
   }
 
@@ -499,11 +499,11 @@ export class Orchestrator {
       throw new CancelledError();
     });
     if (r.type === "approval.granted") {
-      this.bus.emit({ type: "approval.granted", actor: "user", run: ctx.run.runId, data: { kind: "result", choice: r.choice ?? "approve" } });
+      this.bus.emit({ type: "approval.granted", actor: "user", run: ctx.run.runId, data: { approvalId, kind: "result", choice: r.choice ?? "approve" } });
       return { choice: r.choice ?? "approve" };
     }
     const feedback = r.type === "approval.denied" ? r.feedback : undefined;
-    this.bus.emit({ type: "approval.denied", actor: "user", run: ctx.run.runId, data: { kind: "result", feedback } });
+    this.bus.emit({ type: "approval.denied", actor: "user", run: ctx.run.runId, data: { approvalId, kind: "result", feedback } });
     return { choice: "reject", feedback };
   }
 

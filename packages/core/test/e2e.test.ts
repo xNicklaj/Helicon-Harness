@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createHarness, type HarnessEvent, type Harness } from "../src/index.js";
+import { askUser } from "../src/orchestrator/task-loop.js";
 import { fakeClis, git, makeRepo, tmp } from "./helpers.js";
 
 const COMMANDS = `tests:\n  run: node -e "const ok=require('fs').readFileSync('feature.txt','utf8').trim()==='good';if(!ok)console.log('FAIL feature.txt');process.exit(ok?0:1)"\nlint:\n  run: 'node -e ""'\n`;
@@ -86,6 +87,15 @@ describe("end to end (fake CLIs)", () => {
     const types = events.map((e) => e.type);
     for (const t of ["run.started", "route.decided", "scan.completed", "plan.proposed", "plan.reviewed", "plan.approved", "attempt.resolved", "review.verdict", "final_review.completed", "run.promoted", "run.finished"]) expect(types).toContain(t);
     expect(h.recorder.log.verify().ok).toBe(true);
+    const ran = events.filter((e) => e.type === "preset.ran");
+    expect(ran.length).toBeGreaterThan(0);
+    for (const e of ran) expect(Date.parse(String(e.data.started_at))).not.toBeNaN();
+    const asks = events.filter((e) => e.type === "approval.requested");
+    expect(asks.length).toBeGreaterThan(0);
+    for (const a of asks) {
+      const i = events.indexOf(a);
+      expect(events.slice(i + 1).some((e) => e.data?.approvalId === a.data.approvalId)).toBe(true);
+    }
     expect(s.tokens.total).toBeGreaterThan(0);
     expect(h.recorder.index!.tokensBy("role").length).toBeGreaterThan(3);
     // the worktrees are gone
@@ -397,6 +407,17 @@ describe("end to end (fake CLIs)", () => {
     await h.orchestrator.run({ prompt: "nothing" });
     const changed = events.find((e) => e.type === "model.changed");
     expect(changed?.data).toMatchObject({ persona: "Thalia", from: "claude-haiku-4", to: "haiku" });
+    h.close();
+  });
+
+  it("records the answer to an askUser question with its approvalId", async () => {
+    const { h, events } = setup({}, {}, { k: (e, h) => void h.bus.respond({ type: "approval.denied", approvalId: String(e.data.approvalId) }) });
+    const ctx = { bus: h.bus, signal: undefined, run: { runId: "r1" } } as unknown as Parameters<typeof askUser>[0];
+    expect(await askUser(ctx, "t1", "k", "ok?", ["skip", "abort"])).toBe("abort");
+    const ask = events.find((e) => e.type === "approval.requested")!;
+    const ans = events.find((e) => e.type === "approval.denied")!;
+    expect(ans.data).toEqual({ approvalId: ask.data.approvalId, kind: "k", choice: "abort" });
+    expect(ans.actor).toBe("user");
     h.close();
   });
 

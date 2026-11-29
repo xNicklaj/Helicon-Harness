@@ -14,6 +14,8 @@ describe("harness-mcp", () => {
       events_file: events,
       role: "worker",
     };
+    // An editor session may point this at a bundled server; the test needs this checkout's build.
+    delete process.env.HELICON_HARNESS_MCP;
     const c = new McpStdioClient({ command: process.execPath, args: [harnessMcpEntry()], env: { HARNESS_MCP_SPEC: JSON.stringify(spec) } });
     await c.connect();
     expect(await c.listTools()).toEqual(["run_preset", "report_progress"]);
@@ -28,5 +30,8 @@ describe("harness-mcp", () => {
     c.close();
     const logged = readFileSync(events, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
     expect(logged.map((l) => l.type)).toEqual(["preset.ran", "preset.denied", "preset.denied", "progress"]);
+    const ran = logged[0];
+    expect(new Date(ran.started_at).toISOString()).toBe(ran.started_at);
+    expect(Date.parse(ran.started_at)).toBeLessThanOrEqual(Date.parse(ran.ts));
   });
 });
