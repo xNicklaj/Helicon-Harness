@@ -27,6 +27,8 @@ export interface RunContext {
   invoker: RoleInvoker;
   run: RunRecord;
   request: string;
+  /** Staged attachments dir for file-tool roles; undefined when nothing was staged. */
+  addDirs?: string[];
   scan?: ScanSummary;
   mainLock: OwnedLock;
   signal: AbortSignal;

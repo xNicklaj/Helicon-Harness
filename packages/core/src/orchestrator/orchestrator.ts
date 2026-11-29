@@ -10,6 +10,7 @@ import { OwnedLock } from "../util/async.js";
 import { newId } from "../util/ids.js";
 import type { WorkEnv } from "../vcs/adapter.js";
 import { CancelledError, ids, type MergedTask, type RunContext } from "./context.js";
+import { renderAttachments, stageAttachments } from "./attachments.js";
 import { RoleInvoker } from "./invoker.js";
 import { finalReviewPrompt, followupPrompt, planPrompt, planReviewPrompt, routePrompt, scanPrompt } from "./prompts.js";
 import type { Project } from "./project.js";
@@ -117,12 +118,22 @@ export class Orchestrator {
       unsub();
       return summary("refused", { error: (e as Error).message });
     }
+    let request = input.prompt;
+    let addDirs: string[] | undefined;
+    if (input.attachments?.length) {
+      const destDir = join(p.stateDir, "runs", runId, "attachments");
+      const entries = stageAttachments(input.attachments, { projectRoot: p.vcs.root, destDir });
+      for (const e of entries) if (e.error !== undefined) this.bus.emit({ type: "warning", run: runId, data: { message: `attachment unreadable: ${e.original} (${e.error})` } });
+      request = `${input.prompt}\n\n${renderAttachments(entries)}`;
+      if (entries.some((e) => e.staged)) addDirs = [destDir];
+    }
     const ctx: RunContext = {
       project: p,
       bus: this.bus,
       invoker: this.invoker,
       run,
-      request: input.attachments?.length ? `${input.prompt}\n\nAttached files (read them as context):\n${input.attachments.map((a) => `- ${a}`).join("\n")}` : input.prompt,
+      request,
+      addDirs,
       mainLock: new OwnedLock(),
       mergeLock: new OwnedLock(),
       signal: controller.signal,
@@ -238,7 +249,7 @@ export class Orchestrator {
       return cached;
     }
     const r = await this.withThrowaway(ctx, ctx.run.base, "scan", (env) =>
-      this.invoker.invoke({ role: "scanner", schema: "scan", prompt: scanPrompt(ctx.request), cwd: env.dir, envKind: "throwaway", ids: ids(ctx), signal: ctx.signal }),
+      this.invoker.invoke({ role: "scanner", schema: "scan", prompt: scanPrompt(ctx.request), cwd: env.dir, addDirs: ctx.addDirs, envKind: "throwaway", ids: ids(ctx), signal: ctx.signal }),
     );
     if (!r.ok) {
       if (r.kind === "cancelled") throw new CancelledError();
@@ -254,7 +265,7 @@ export class Orchestrator {
   private async invokePlanner(ctx: RunContext, tier: RouteDecision["planning_tier"], prompt: string): Promise<{ plan: Plan; family: Family }> {
     for (let tries = 0; tries < 3; tries++) {
       const r = await this.withThrowaway(ctx, ctx.run.base, "plan", (env) =>
-        this.invoker.invoke({ role: "planner", schema: "plan", prompt, cwd: env.dir, envKind: "throwaway", resolve: { tier }, ids: ids(ctx), signal: ctx.signal }),
+        this.invoker.invoke({ role: "planner", schema: "plan", prompt, cwd: env.dir, addDirs: ctx.addDirs, envKind: "throwaway", resolve: { tier }, ids: ids(ctx), signal: ctx.signal }),
       );
       if (!r.ok) {
         if (r.kind === "cancelled") throw new CancelledError();
@@ -313,6 +324,7 @@ export class Orchestrator {
             schema: "plan_review",
             prompt: planReviewPrompt(ctx.request, plan.tasks, ctx.scan),
             cwd: env.dir,
+            addDirs: ctx.addDirs,
             envKind: "throwaway",
             resolve: { authors: [family], large: route.complexity === "large" },
             ids: ids(ctx),
@@ -431,6 +443,7 @@ export class Orchestrator {
         schema: "final_review",
         prompt: finalReviewPrompt({ request: ctx.request, tasks, diff, checks }),
         cwd: env.dir,
+        addDirs: ctx.addDirs,
         envKind: "throwaway",
         resolve: { authors: [this.majorityFamily(ctx)], large: tasks.length > 3 },
         ids: ids(ctx),
@@ -512,6 +525,7 @@ export class Orchestrator {
           schema: "task_review",
           prompt: `The run's approved result was rebased onto ${ctx.run.targetBranch}, which moved. Files touched by both: ${res.overlap.join(", ")}.\n<diff>\n${diff.slice(0, 80000)}\n</diff>\nCheck only that the rebase kept the change correct.`,
           cwd: env.dir,
+          addDirs: ctx.addDirs,
           envKind: "throwaway",
           resolve: { authors: [this.majorityFamily(ctx)] },
           ids: ids(ctx),
