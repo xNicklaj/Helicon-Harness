@@ -2,14 +2,14 @@
 export function html(showRaw: boolean): string {
   return /* html */ `<!doctype html><html><head><meta charset="utf-8">
 <style>
-  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0 12px; }
+  body { display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0 12px; }
   #status { position: sticky; top: 0; display: flex; gap: 8px; padding: 8px; margin-bottom: 8px; background: var(--vscode-editor-background); border: 2px solid var(--vscode-progressBar-background); border-radius: 4px; font-weight: 600; }
   #status[hidden] { display: none; }
   #status[data-state="waiting"] { border-color: var(--vscode-editorWarning-foreground); }
   #status[data-state="done"] { border-color: var(--vscode-testing-iconPassed); }
   #status[data-state="failed"] { border-color: var(--vscode-errorForeground); }
   #status-text { flex: 1; }
-  #log { display: flex; flex-direction: column; gap: 6px; padding-bottom: 120px; }
+  #log { flex: 1; display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; }
   .msg { border-left: 3px solid var(--vscode-panel-border); padding: 4px 8px; }
   .who { font-weight: 600; } .meta { opacity: .65; font-size: 11px; margin-left: 6px; }
   .label { font-size: 11px; text-transform: uppercase; opacity: .7; letter-spacing: .05em; }
@@ -29,18 +29,31 @@ export function html(showRaw: boolean): string {
   button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
   #raw-toggle { display: block; padding: 8px 0; cursor: pointer; }
   .bad { color: var(--vscode-errorForeground); } .good { color: var(--vscode-testing-iconPassed); }
-  #composer { position: fixed; bottom: 0; left: 0; right: 0; padding: 8px 12px; background: var(--vscode-editor-background); border-top: 1px solid var(--vscode-panel-border); }
-  #attachments { list-style: none; margin: 0; padding: 0; font-size: 11px; }
-  #attachments:not(:empty) { margin-bottom: 4px; }
-  #attachments li { display: flex; align-items: center; gap: 6px; }
-  #attachments li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #attachments button { margin: 0; padding: 0 6px; }
+  #composer { position: sticky; bottom: 0; margin: 0 -12px; padding: 8px 12px; background: var(--vscode-editor-background); border-top: 1px solid var(--vscode-panel-border); }
+  #box { background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 6px; }
+  #box:focus-within { border-color: var(--vscode-focusBorder); }
+  #box textarea { margin: 0; border: 0; background: transparent; }
+  #box textarea:focus-visible { outline: none; }
+  #attachments { display: flex; flex-wrap: wrap; gap: 8px; max-height: 35vh; overflow-y: auto; list-style: none; margin: 0; padding: 0; font-size: 11px; }
+  #attachments:not(:empty) { padding: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+  #attachments li { position: relative; display: flex; flex-direction: column; width: 132px; padding: 6px; background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+  .thumb, .thumb:hover { display: flex; align-items: center; justify-content: center; height: 88px; margin: 0; padding: 0; overflow: hidden; font-size: 28px; color: var(--vscode-foreground); background: var(--vscode-textCodeBlock-background); border: 0; border-radius: 4px; }
+  .thumb:disabled { opacity: 1; }
+  .thumb img { max-width: 100%; max-height: 100%; }
+  .name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dims { opacity: .65; min-height: 1.3em; }
+  .remove { position: absolute; top: 2px; right: 2px; margin: 0; padding: 0 7px; opacity: 0; }
+  #attachments li:hover .remove, #attachments li:focus-within .remove { opacity: 1; }
+  #viewer { max-width: 92vw; padding: 8px; text-align: right; color: var(--vscode-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+  #viewer img { display: block; max-width: 100%; max-height: 80vh; }
+  #viewer::backdrop { background: rgba(0, 0, 0, .65); }
 </style></head><body class="${showRaw ? "showraw" : ""}">
 <label id="raw-toggle"><input type="checkbox" id="raw" ${showRaw ? "checked" : ""}>Show raw</label>
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>
-<div id="composer"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Describe what you want built… (Ctrl+V pastes an image)" aria-label="Request"></textarea>
+<div id="composer"><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Describe what you want built… (Ctrl+V pastes an image)" aria-label="Request"></textarea></div>
 <button id="attach" class="secondary" aria-label="Attach files">Attach files</button><button id="send">Start run</button><button id="cancel" class="secondary">Cancel run</button></div>
+<dialog id="viewer" aria-label="Image preview"><img id="viewer-img" alt="Attached image"><button class="secondary">Close</button></dialog>
 <script>
 const vscode = acquireVsCodeApi();
 const log = document.getElementById('log');
@@ -48,9 +61,12 @@ document.getElementById('raw').onchange = (e) => document.body.classList.toggle(
 let attachments = [];
 function renderAttachments() {
   const list = document.getElementById('attachments');
-  list.innerHTML = attachments.map((p, i) => '<li><span>' + esc(p) + '</span><button class="secondary" data-remove="' + i + '" aria-label="Remove attachment">×</button></li>').join('');
-  list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { for (const path of attachments.splice(Number(b.dataset.remove), 1)) vscode.postMessage({ type: 'discard', path }); renderAttachments(); });
+  list.innerHTML = attachments.map((a, i) => '<li title="' + esc(a.path) + '"><button class="thumb" data-view="' + i + '"' + (a.preview ? ' aria-label="Preview ' + esc(a.name) + '"><img src="' + esc(a.preview) + '" alt="">' : ' disabled aria-hidden="true">📄') + '</button><span class="name">' + esc(a.name) + '</span><span class="dims"></span><button class="secondary remove" data-remove="' + i + '" aria-label="Remove ' + esc(a.name) + '">×</button></li>').join('');
+  list.querySelectorAll('img').forEach((img) => img.onload = () => { img.closest('li').querySelector('.dims').textContent = img.naturalWidth + '×' + img.naturalHeight; });
+  list.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { document.getElementById('viewer-img').src = attachments[Number(b.dataset.view)].preview; document.getElementById('viewer').showModal(); });
+  list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { for (const a of attachments.splice(Number(b.dataset.remove), 1)) vscode.postMessage({ type: 'discard', path: a.path }); renderAttachments(); });
 }
+document.getElementById('viewer').onclick = () => document.getElementById('viewer').close();
 document.getElementById('attach').onclick = () => vscode.postMessage({ type: 'attach' });
 document.getElementById('prompt').addEventListener('paste', async (e) => {
   const images = [...e.clipboardData.items].filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
@@ -58,12 +74,12 @@ document.getElementById('prompt').addEventListener('paste', async (e) => {
   e.preventDefault();
   for (const f of images) vscode.postMessage({ type: 'paste', data: new Uint8Array(await f.arrayBuffer()) });
 });
-document.getElementById('send').onclick = () => { const p = document.getElementById('prompt'); if (p.value.trim()) { vscode.postMessage({ type: 'start', prompt: p.value, attachments }); attachments = []; renderAttachments(); } p.value=''; };
+document.getElementById('send').onclick = () => { const p = document.getElementById('prompt'); if (p.value.trim()) { vscode.postMessage({ type: 'start', prompt: p.value, attachments: attachments.map((a) => a.path) }); attachments = []; renderAttachments(); } p.value=''; };
 document.getElementById('cancel').onclick = () => vscode.postMessage({ type: 'cancel' });
 const LABELS = { 'route.decided': ['Council', 'routing'], 'scan.completed': ['Council', 'project scan'], 'plan.proposed': ['Council', 'planning'],
   'escalation': ['Calling on an elder', 'escalation to a stronger model'], 'final_review.completed': ['Chorus', 'final review vs your request'],
   'run.rolled_back': ['Tragedy', 'run rolled back'], 'quota.paused': ['Resting', 'quota paused'] };
-const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function text(e) {
   const d = e.data;
   switch (e.type) {
@@ -126,7 +142,7 @@ function showStatus(s) {
 }
 window.addEventListener('message', (m) => {
   if (m.data.type === 'status') return showStatus(m.data.status);
-  if (m.data.type === 'attached') { for (const p of m.data.paths) if (!attachments.includes(p)) attachments.push(p); return renderAttachments(); }
+  if (m.data.type === 'attached') { for (const f of m.data.files) if (!attachments.some((a) => a.path === f.path)) attachments.push(f); return renderAttachments(); }
   const e = m.data.event; if (!e) return;
   if (e.type === 'approval.requested') return add(approval(e));
   if (e.type === 'editor.action_required') { const b = document.createElement('div'); b.className = 'approval'; b.innerHTML = '<div class="label">Editor action needed</div>' + esc(e.data.message) + '<br><button>Done</button>'; b.querySelector('button').onclick = () => { vscode.postMessage({ type: 'editorDone', approvalId: e.data.approvalId }); b.querySelector('button').disabled = true; }; return add(b); }

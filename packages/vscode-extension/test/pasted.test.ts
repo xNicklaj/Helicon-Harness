@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { MAX_PASTED_BYTES, discardPasted, prunePasted, savePasted } from "../src/pasted.js";
+import { MAX_PASTED_BYTES, describeAttachment, discardPasted, prunePasted, savePasted } from "../src/pasted.js";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "hh-paste-"));
 const bytes = (head: string, size = 32) => {
@@ -45,6 +45,18 @@ describe("pasted images", () => {
     discardPasted(dir, mine);
     expect(existsSync(mine)).toBe(false);
     discardPasted(dir, mine); // already gone
+  });
+
+  it("describes an attachment: short name, and a preview only for image content", () => {
+    const root = tmp();
+    const dir = join(root, "pasted");
+    const pasted = savePasted(dir, bytes("\xff\xd8\xff"));
+    expect(describeAttachment(dir, pasted)).toEqual({ path: pasted, name: "image.jpg", preview: `data:image/jpeg;base64,${readFileSync(pasted).toString("base64")}` });
+    const notes = join(root, "notes.png"); // the name claims an image, the content is not one
+    writeFileSync(notes, "hello");
+    expect(describeAttachment(dir, notes)).toEqual({ path: notes, name: "notes.png" });
+    const missing = join(root, "gone.txt");
+    expect(describeAttachment(dir, missing)).toEqual({ path: missing, name: "gone.txt" });
   });
 
   it("prunes only files older than a day", () => {

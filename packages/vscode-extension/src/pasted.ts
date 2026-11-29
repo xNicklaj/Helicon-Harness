@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 /** Images pasted into the request box: kept in the extension's storage, never in the project. */
 
@@ -29,9 +29,26 @@ export function savePasted(dir: string, data: unknown): string {
   return path;
 }
 
+const isPasted = (dir: string, path: string) => dirname(resolve(path)) === resolve(dir);
+
+/** What the request box shows for an attachment: a short name and, for an image, a preview. */
+export function describeAttachment(dir: string, path: string): { path: string; name: string; preview?: string } {
+  const name = isPasted(dir, path) ? `image${extname(path)}` : basename(path);
+  try {
+    if (statSync(path).size <= MAX_PASTED_BYTES) {
+      const data = readFileSync(path);
+      const type = imageType(data);
+      if (type) return { path, name, preview: `data:image/${type === "jpg" ? "jpeg" : type};base64,${data.toString("base64")}` };
+    }
+  } catch {
+    /* unreadable: show the name only; the run reports the file */
+  }
+  return { path, name };
+}
+
 /** Deletes a pasted file. Any path outside `dir` (a file the user attached) is left alone. */
 export function discardPasted(dir: string, path: string): void {
-  if (dirname(resolve(path)) === resolve(dir)) rmSync(path, { force: true });
+  if (isPasted(dir, path)) rmSync(path, { force: true });
 }
 
 /** Removes files left behind by a reload or crash. The age limit spares another window's pending pastes. */

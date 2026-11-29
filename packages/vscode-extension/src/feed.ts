@@ -3,7 +3,7 @@ import type { HarnessEvent } from "@helicon/core";
 import type { HarnessSession } from "./session.js";
 import { RunStatus } from "./status.js";
 import { html } from "./feedHtml.js";
-import { discardPasted, prunePasted, savePasted } from "./pasted.js";
+import { describeAttachment, discardPasted, prunePasted, savePasted } from "./pasted.js";
 
 /**
  * Studio feed (§2b): run events as messages from the team, with approval
@@ -52,6 +52,10 @@ export class FeedPanel implements vscode.Disposable {
     void this.panel?.webview.postMessage({ type: "event", event: e });
   }
 
+  private attached(paths: string[]): void {
+    void this.panel?.webview.postMessage({ type: "attached", files: paths.map((p) => describeAttachment(this.pasteDir, p)) });
+  }
+
   private async onMessage(m: { type: string; [k: string]: unknown }): Promise<void> {
     const bus = this.session.harness.bus;
     switch (m.type) {
@@ -65,8 +69,7 @@ export class FeedPanel implements vscode.Disposable {
       }
       case "paste":
         try {
-          const path = savePasted(this.pasteDir, m.data);
-          void this.panel?.webview.postMessage({ type: "attached", paths: [path] });
+          this.attached([savePasted(this.pasteDir, m.data)]);
         } catch (e) {
           void vscode.window.showWarningMessage(`Helicon: ${(e as Error).message}`);
         }
@@ -76,7 +79,7 @@ export class FeedPanel implements vscode.Disposable {
         break;
       case "attach": {
         const picked = await vscode.window.showOpenDialog({ canSelectMany: true });
-        if (picked?.length) void this.panel?.webview.postMessage({ type: "attached", paths: picked.map((u) => u.fsPath) });
+        if (picked?.length) this.attached(picked.map((u) => u.fsPath));
         break;
       }
       case "approve":
