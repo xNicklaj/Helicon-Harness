@@ -76,6 +76,33 @@ describe("removeEnv with directory links", () => {
   });
 });
 
+describe("gc of stale worktree folders", () => {
+  it("removes unlisted folders (links unfollowed), keeps live worktrees", async () => {
+    const repo = makeRepo();
+    const g = new GitAdapter(repo);
+    const live = await g.createIsolatedEnv(git(repo, "rev-parse", "HEAD"), "live");
+    const root = join(live.dir, "..");
+    const outside = mkdtempSync(join(tmpdir(), "helicon-outside-"));
+    writeFileSync(join(outside, "keep.txt"), "keep");
+    try {
+      const stray = join(root, "stray");
+      mkdirSync(join(stray, "node_modules/@helicon"), { recursive: true });
+      symlinkSync(join(stray, "gone"), join(stray, "node_modules/@helicon/core"), "junction");
+      symlinkSync(outside, join(stray, "node_modules/@helicon/out"), "junction");
+      const r = await g.gc(30);
+      expect(r.worktrees).toBe(1);
+      expect(existsSync(stray)).toBe(false);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
+      expect(existsSync(join(live.dir, "README.md")) || existsSync(live.dir)).toBe(true);
+      expect(git(repo, "worktree", "list", "--porcelain").toLowerCase().replaceAll("\\", "/")).toContain(
+        live.dir.toLowerCase().replaceAll("\\", "/"),
+      );
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("git adapter", () => {
   it("refuses a dirty tree, ignores .harness/run", async () => {
     const repo = makeRepo();

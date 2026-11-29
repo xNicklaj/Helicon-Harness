@@ -71,9 +71,13 @@ async function main(): Promise<number> {
     case "init":
       return cmdInit(project, args);
     case "gc": {
-      const p = loadProject(project, new EventBus());
+      const bus = new EventBus();
+      bus.subscribe((e) => {
+        if (e.type === "warning") console.error(formatEvent(e));
+      });
+      const p = loadProject(project, bus);
       const n = await p.vcs.gc(Number(args.days ?? p.layered.config.keep_refs_days));
-      console.log(`deleted ${n} harness ref(s)`);
+      console.log(`deleted ${n.refs} harness ref(s), ${n.worktrees} stale worktree folder(s)`);
       return 0;
     }
     case "spike":

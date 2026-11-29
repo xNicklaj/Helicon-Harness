@@ -198,7 +198,7 @@ export class DiversionAdapter implements VcsAdapter {
     return formatTrailers(trailers);
   }
 
-  async gc(): Promise<number> {
-    return 0;
+  async gc(): Promise<{ refs: number; worktrees: number }> {
+    return { refs: 0, worktrees: 0 };
   }
 }

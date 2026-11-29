@@ -74,7 +74,7 @@ export interface VcsAdapter {
   syncTo(sha: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   commitMetadata(trailers: Record<string, string>): string;
   /** Deletes harness refs older than `days`. */
-  gc(days: number): Promise<number>;
+  gc(days: number): Promise<{ refs: number; worktrees: number }>;
 }
 
 export function formatTrailers(trailers: Record<string, string>): string {

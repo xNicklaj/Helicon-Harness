@@ -406,7 +406,30 @@ export class GitAdapter implements VcsAdapter {
     return formatTrailers(trailers);
   }
 
-  async gc(days: number): Promise<number> {
+  async gc(days: number): Promise<{ refs: number; worktrees: number }> {
+    await this.git(["worktree", "prune"], { check: false });
+    const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+    const listed = new Set(
+      (await this.out(["worktree", "list", "--porcelain"]))
+        .split("\n")
+        .filter((l) => l.startsWith("worktree "))
+        .map((l) => norm(l.slice(9).trim())),
+    );
+    let worktrees = 0;
+    const wroot = this.worktreeRoot();
+    if (existsSync(wroot)) {
+      for (const name of readdirSync(wroot)) {
+        const dir = join(wroot, name);
+        if (listed.has(norm(dir))) continue;
+        try {
+          this.rmTree(dir);
+          worktrees++;
+        } catch (err) {
+          const message = `could not remove worktree folder ${dir}: ${err instanceof Error ? err.message : String(err)}`;
+          this.opts.bus?.emit({ type: "warning", data: { source: "vcs", message } });
+        }
+      }
+    }
     const list = await this.out(["for-each-ref", "--format=%(refname) %(creatordate:unix)", "refs/harness/"]);
     const cutoff = Date.now() / 1000 - days * 86400;
     let n = 0;
@@ -417,7 +440,7 @@ export class GitAdapter implements VcsAdapter {
         n++;
       }
     }
-    return n;
+    return { refs: n, worktrees };
   }
 
   async refExists(ref: string): Promise<boolean> {
