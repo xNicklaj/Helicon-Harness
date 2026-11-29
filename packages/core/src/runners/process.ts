@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 
 export type KillReason = "wall" | "inactivity" | "cancel";
@@ -27,9 +27,15 @@ export interface ManagedProcessResult {
   spawnError?: string;
 }
 
-/** Kills the whole process group (no orphaned MCP bridge processes). */
+/** Kills the whole process group, or the process tree on Windows (no orphaned MCP bridge processes). */
 export function killGroup(child: ChildProcess, sig: NodeJS.Signals): void {
   if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    // taskkill finds the tree through its live root, and an exited root's pid may already belong to someone else.
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // /F: console programs ignore the polite form, and Node's own kill is already forceful here.
+    if (spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).status === 0) return;
+  }
   try {
     process.kill(-child.pid, sig);
   } catch {

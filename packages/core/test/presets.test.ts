@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildPresetArgv, PresetError, runPreset, tokenize } from "../src/index.js";
 import { tmp } from "./helpers.js";
@@ -31,6 +33,22 @@ describe("presets", () => {
     const p = { run: "npm run {script}", params: { script: {} } };
     for (const bad of ["a&calc", "a|b", "%PATH%", 'a"b']) expect(() => buildPresetArgv("t", p, { script: bad })).toThrow(/shell characters/);
   });
+
+  it("cancel stops everything a preset started, also when cancelled before it begins", async () => {
+    const dir = tmp();
+    const pidFile = join(dir, "pid");
+    writeFileSync(join(dir, "slow.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 20000);');
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { slow: "node slow.mjs" } }));
+    const slow = (signal: AbortSignal) => runPreset("slow", { run: "npm run slow" }, {}, { cwd: dir, signal });
+    const stop = new AbortController();
+    const running = slow(stop.signal);
+    while (!existsSync(pidFile) || !readFileSync(pidFile, "utf8")) await new Promise((r) => setTimeout(r, 100));
+    stop.abort();
+    await running; // only returns once the grandchild has let go of the output pipes
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await expect.poll(() => { try { return process.kill(pid, 0); } catch { return false; } }).toBe(false);
+    expect((await slow(stop.signal)).duration_ms).toBeLessThan(5000);
+  }, 15000);
 
   it("runs a preset and captures exit code and output", async () => {
     const r = await runPreset("echo", { run: "sh -c 'echo hi; exit 3'" }, {}, { cwd: tmp() });

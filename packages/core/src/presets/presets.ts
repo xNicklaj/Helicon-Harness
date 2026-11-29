@@ -134,6 +134,7 @@ export function runPreset(
     }, (preset.timeout_s ?? 1800) * 1000);
     const onAbort = () => killGroup(child, "SIGTERM");
     opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (opts.signal?.aborted) onAbort();
     const finish = (code: number, extra = "") => {
       clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
