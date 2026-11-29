@@ -115,9 +115,11 @@ export class RoleInvoker {
     const permissionMode =
       model.cli === "claude"
         ? rc.permission_mode ?? (readOnly ? "dontAsk" : "acceptEdits")
-        : o.envKind === "main"
-          ? rc.permission_mode
-          : "bypassPermissions"; // agy: only inside disposable environments
+        : rc.bash && o.envKind !== "main"
+          ? "bypassPermissions" // agy: only for a role granted a shell, never in the main checkout
+          : rc.permission_mode;
+    // Headless agy runs commands and writes files even without the skip flag; only deny rules stop it.
+    const deny = [...(rc.bash ? [] : ["command(*)"]), ...(readOnly ? ["write_file(*)"] : [])];
     const timeouts = cfg.timeouts;
     const dims = {
       role: o.role,
@@ -144,6 +146,7 @@ export class RoleInvoker {
       disallowedTools: disallowed,
       mcpServers: servers,
       permissionMode,
+      settings: model.cli === "agy" && deny.length ? { permissions: { deny } } : undefined,
       maxTurns: rc.max_turns,
       ids: o.ids,
       dims,

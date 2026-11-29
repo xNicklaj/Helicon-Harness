@@ -20,8 +20,10 @@ export interface AgyFlavor {
   /** Flag for a per-run MCP config file, if agy has one; else harness-mcp is unavailable on agy. */
   mcpConfigFlag?: string;
   resumeFlag: string;
-  /** Used only inside disposable environments (throwaway/worktree). */
+  /** Used only for roles granted a shell, inside disposable environments (throwaway/worktree). */
   skipPermissionsFlag: string;
+  /** Inline settings JSON for this session; carries the deny rules for roles without a shell or write tools. */
+  settingsFlag: string;
   /** Effort encoding: model-id suffix (`gemini-4-hydrogen-xhigh`) or a flag. */
   /** `xhigh`: model ids that accept it; no agy model accepts `max`, and the rest stop at `high`. */
   effort: { style: "suffix" } | { style: "flag"; flag: string; xhigh: string[] } | { style: "none" };
@@ -41,6 +43,7 @@ export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
   mcpConfigFlag: undefined,
   resumeFlag: "--conversation",
   skipPermissionsFlag: "--dangerously-skip-permissions",
+  settingsFlag: "--settings",
   effort: { style: "flag", flag: "--effort", xhigh: ["gemini-4-hydrogen", "gemini-4-neon"] },
   pty: "none",
   promptVia: "stdin",
@@ -107,6 +110,7 @@ export class AgyRunner extends BaseRunner {
       a.push(f.mcpConfigFlag, p);
     }
     if (req.permissionMode === "bypassPermissions") a.push(f.skipPermissionsFlag);
+    if (req.settings) a.push(f.settingsFlag, JSON.stringify(req.settings));
     if (req.resumeSessionId) a.push(f.resumeFlag, req.resumeSessionId);
     a.push(...f.extraArgs);
 

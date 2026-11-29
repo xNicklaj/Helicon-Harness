@@ -31,7 +31,7 @@ export interface RunRequest {
   permissionMode?: string;
   maxTurns?: number;
   resumeSessionId?: string;
-  /** Settings JSON for Claude's `--settings`. */
+  /** Settings JSON for the CLI's `--settings` (this session only). */
   settings?: Record<string, unknown>;
   /** Extra env vars for the child (never API keys). */
   env?: Record<string, string>;

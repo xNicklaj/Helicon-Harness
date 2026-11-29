@@ -467,7 +467,7 @@ A runner turns a role + task into one headless CLI process:
 | System prompt | `--append-system-prompt` | Generated rules file in `.harness/run/` if `agy` supports a separate rules path; never overwrite the project's own `AGENTS.md` (verify in spike) |
 | Built-in tools | `--tools`, `--allowedTools`, `--disallowedTools` | Project-level permissions in settings (merged with user settings, see §5) |
 | MCP servers | `--mcp-config <generated.json>` + `--strict-mcp-config` | Global/project MCP config (no per-run allowlist found) |
-| Permission mode | `--permission-mode` | Settings / `--dangerously-skip-permissions` (only inside disposable environments) |
+| Permission mode | `--permission-mode` | Session `permissions.deny` rules; `--dangerously-skip-permissions` only for `bash: true` roles inside disposable environments |
 | Structured result | `--json-schema` | Schema-enforced output in `.structured_output` |
 | Event stream | `--output-format stream-json` | `--output-format stream-json` |
 | Resume | `--resume <session-id>` | Resume / `--conversation` |

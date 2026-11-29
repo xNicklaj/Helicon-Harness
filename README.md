@@ -106,8 +106,10 @@ failed attempt.
 - **Cross-family review.** `resolveRole` never puts a same-family model in a reviewer chain. When the other family's
   quota is paused, the review **waits** and does not fall back (`invoker.ts`).
 - **Permissions in layers.** Claude runs with CLI flags (`--tools`, `--allowedTools`, `--disallowedTools Bash,Task,Agent`,
-  `--strict-mcp-config`). Read-only roles get disposable worktrees (this is how agy is narrowed). Engine reviewers in
-  the main checkout run on Claude with read-only editor MCP tools only. Git is the final gate.
+  `--strict-mcp-config`). agy runs commands and writes files by default, so a role without `bash: true` gets a session
+  deny rule for commands, and a read-only role one for file writes too. This is not a sandbox: an agy worker can still
+  write outside its worktree. Read-only roles also get disposable worktrees. Engine reviewers in the main checkout run
+  on Claude with read-only editor MCP tools only. Git is the final gate.
 - **Schema-checked results.** Each result is checked against the JSON Schemas in `schemas/index.ts`. A missing or
   invalid result gets one `--resume`; after that the attempt counts as failed.
 - **Everything logged.** Each project's history lives under `~/.harness/projects/<name>/history/`. Entries are

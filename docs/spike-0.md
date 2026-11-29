@@ -63,9 +63,11 @@ Tick these off and write the results into the report or this file.
 
 ### Antigravity (`agy`)
 - [x] System prompt: `prompt_prefix` is followed. `--help` shows no rules-file flag.
-- [ ] Narrowing: in the default headless mode file writes are **allowed** and shell commands auto-denied.
-      `--settings '{"permissions":{"deny":["write_file(*)"]}}'` blocks writes (not wired into the runner; read-only
-      agy roles still rely on throwaway worktrees, design §5). `--mode plan` wrote no workspace file. Project-level
+- [ ] Narrowing: in the default headless mode file writes **and shell commands** are **allowed**, also outside the
+      working directory (an earlier note here said commands were auto-denied; they are not).
+      `--settings '{"permissions":{"deny":["command(*)","write_file(*)"]}}'` blocks both, and `invoker.ts` sends these
+      deny rules for roles without a shell or write tools. Still open: MCP servers from the user's own config,
+      subagents, and limiting a worker's writes to its worktree. `--mode plan` wrote no workspace file. Project-level
       config files were not tested.
 - [x] `--json-schema`; the final `result` event carries `result.structured_output`.
 - [x] Usage: per turn in `step_update.usage`, totals in `result.usage` (`input_tokens`, `output_tokens` including

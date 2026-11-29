@@ -68,6 +68,13 @@ describe("end to end (fake CLIs)", () => {
     });
     const planReview = calls.find((c) => c.role === "plan_reviewer")!;
     expect(planReview.argv[planReview.argv.indexOf("--effort") + 1]).toBe("high");
+    // read-only agy roles never skip permissions, and are denied commands and file writes
+    const gemini = calls.filter((c) => c.cli === "agy");
+    expect(gemini.length).toBeGreaterThan(0);
+    for (const c of gemini) {
+      expect(c.argv).not.toContain("--dangerously-skip-permissions");
+      expect(JSON.parse(c.argv[c.argv.indexOf("--settings") + 1]!)).toEqual({ permissions: { deny: ["command(*)", "write_file(*)"] } });
+    }
     // workers run in worktrees, never in the main checkout
     for (const c of calls.filter((c) => c.role === "worker")) expect(c.cwd).not.toBe(repo);
     // workers get harness-mcp and never Bash
@@ -112,6 +119,28 @@ describe("end to end (fake CLIs)", () => {
     expect(outcomes).toEqual(["rejected", "rejected", "accepted"]);
     expect(events.filter((e) => e.type === "escalation")).toHaveLength(2);
     expect(s.tokens.wasted).toBeGreaterThan(0);
+    h.close();
+  });
+
+  it("gives agy a shell only to a role granted one; a worker without it may still write", async () => {
+    const { f, h } = setup(
+      {
+        router: [route],
+        scanner: [scan],
+        planner: [{ questions: [], tasks: [task("t1", [], { worker: "gemini" })] }],
+        plan_reviewer: [{ findings: [], summary: "ok" }],
+        worker: [{ structured: done(), writes: { "feature.txt": "good" } }],
+        reviewer: [accept],
+        final_reviewer: [accept],
+      },
+      { ".harness/roles/plan_reviewer.yaml": "name: plan_reviewer\nbash: true\n" },
+    );
+    expect((await h.orchestrator.run({ prompt: "Add the feature" })).status).toBe("promoted");
+    const argv = (role: string) => f.calls().find((c) => c.role === role)!.argv;
+    expect(argv("plan_reviewer")).toContain("--dangerously-skip-permissions");
+    expect(argv("plan_reviewer")).not.toContain("--settings");
+    expect(argv("worker")).not.toContain("--dangerously-skip-permissions");
+    expect(JSON.parse(argv("worker")[argv("worker").indexOf("--settings") + 1]!)).toEqual({ permissions: { deny: ["command(*)"] } });
     h.close();
   });
 
