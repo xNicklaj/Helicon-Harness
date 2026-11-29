@@ -71,7 +71,7 @@ export function html(showRaw: boolean): string {
 <label id="raw-toggle"><input type="checkbox" id="raw" ${showRaw ? "checked" : ""}>Show raw</label>
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>
-<div id="composer"><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Describe what you want built… (Ctrl+V pastes an image)" aria-label="Request"></textarea></div>
+<div id="composer"><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Send any prompt..." aria-label="Request"></textarea></div>
 <button id="attach" class="secondary" aria-label="Attach files">Attach files</button><button id="send">Start run</button><button id="cancel" class="secondary">Cancel run</button></div>
 <dialog id="viewer" aria-label="Image preview"><img id="viewer-img" alt="Attached image"><button class="secondary">Close</button></dialog>
 <script>
