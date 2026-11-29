@@ -1,0 +1,2 @@
+# Each check reinstalls, builds and runs every test. Parallel tasks made those runs compete until tests timed out.
+parallel_code_tasks: 1

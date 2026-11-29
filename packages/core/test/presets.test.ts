@@ -37,7 +37,7 @@ describe("presets", () => {
   it("cancel stops everything a preset started, also when cancelled before it begins", async () => {
     const dir = tmp();
     const pidFile = join(dir, "pid");
-    writeFileSync(join(dir, "slow.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 20000);');
+    writeFileSync(join(dir, "slow.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 120_000);'); // outlives the test timeout: a cancel that fails can't pass
     writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { slow: "node slow.mjs" } }));
     const slow = (signal: AbortSignal) => runPreset("slow", { run: "npm run slow" }, {}, { cwd: dir, signal });
     const stop = new AbortController();
@@ -47,8 +47,8 @@ describe("presets", () => {
     await running; // only returns once the grandchild has let go of the output pipes
     const pid = Number(readFileSync(pidFile, "utf8"));
     await expect.poll(() => { try { return process.kill(pid, 0); } catch { return false; } }).toBe(false);
-    expect((await slow(stop.signal)).duration_ms).toBeLessThan(5000);
-  }, 15000);
+    expect((await slow(stop.signal)).duration_ms).toBeLessThan(30_000);
+  }, 60_000);
 
   it("runs a preset and captures exit code and output", async () => {
     const r = await runPreset("echo", { run: "node -e \"console.log('hi'); process.exit(3)\"" }, {}, { cwd: tmp() });
