@@ -4,3 +4,4 @@ dist/
 .harness/run/
 coverage/
 *.vsix
+spike-0-report.json
