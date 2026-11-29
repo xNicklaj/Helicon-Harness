@@ -14,7 +14,7 @@ import {
   type WorkEnv,
 } from "./adapter.js";
 
-export const GENERATED_EXCLUDES = [".harness/run/"];
+export const GENERATED_EXCLUDES = [".harness/run/", ".harness/worktrees/"];
 
 export class VcsError extends Error {}
 
@@ -200,12 +200,14 @@ export class GitAdapter implements VcsAdapter {
   }
 
   private worktreeRoot(): string {
-    return this.opts.worktreeDir ?? join(this.root, ".git", "harness-worktrees");
+    // Not under .git: Claude Code treats that as sensitive and denies edits. Inside the root so node_modules still resolves.
+    return this.opts.worktreeDir ?? join(this.root, ".harness", "worktrees");
   }
 
   async createIsolatedEnv(at: string, name: string, kind: "worktree" | "throwaway" = "worktree"): Promise<WorkEnv> {
     const dir = join(this.worktreeRoot(), `${refSafe(name)}-${randomBytes(3).toString("hex")}`);
     mkdirSync(this.worktreeRoot(), { recursive: true });
+    await this.ensureExcludes();
     await this.git(["worktree", "add", "--detach", "--force", dir, at]);
     await this.ensureExcludes(dir);
     this.log("worktree.created", { dir, at, kind });

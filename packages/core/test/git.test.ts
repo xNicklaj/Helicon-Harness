@@ -17,6 +17,16 @@ describe("git adapter", () => {
     expect(run.userSnapshot).toBeTruthy();
   });
 
+  it("keeps worktrees out of .git (Claude refuses to edit there) and out of git status", async () => {
+    const repo = makeRepo();
+    const g = new GitAdapter(repo);
+    const env = await g.createIsolatedEnv(git(repo, "rev-parse", "HEAD"), "t1");
+    expect(env.dir.startsWith(join(repo, ".harness", "worktrees"))).toBe(true);
+    expect((await g.isClean()).clean).toBe(true);
+    await g.removeEnv(env);
+    expect(existsSync(env.dir)).toBe(false);
+  });
+
   it("records the run base and never moves the user's branch before promotion", async () => {
     const repo = makeRepo();
     const g = new GitAdapter(repo);

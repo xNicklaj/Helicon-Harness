@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { relative, sep } from "node:path";
 import type { HarnessSession } from "./session.js";
 
-const IGNORED = ["Intermediate/", "DerivedDataCache/", "Saved/", "Binaries/", "Library/", "Temp/", "Logs/", "obj/", ".git/", ".dv/", ".diversion/", ".harness/run/"];
+const IGNORED = ["Intermediate/", "DerivedDataCache/", "Saved/", "Binaries/", "Library/", "Temp/", "Logs/", "obj/", ".git/", ".dv/", ".diversion/", ".harness/run/", ".harness/worktrees/"];
 
 /**
  * "Harness run active" status bar + main-checkout watcher (§3 "Your edits

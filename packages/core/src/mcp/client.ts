@@ -15,7 +15,8 @@ export class McpStdioClient {
       cwd: this.spec.cwd,
       env: { ...process.env, ...this.spec.env },
       stdio: ["pipe", "pipe", "pipe"],
-      detached: true,
+      detached: process.platform !== "win32",
+      windowsHide: true,
     });
     this.child.on("error", (e) => this.failAll(e));
     this.child.on("close", () => this.failAll(new Error("MCP server exited")));

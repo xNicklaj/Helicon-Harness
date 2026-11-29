@@ -36,7 +36,7 @@ docs/
 | VS Code extension: studio feed + approvals + show-raw, task tree, run-active status bar, main-checkout save watcher, Roles panel, History, "Why did this change?", token dashboard | builds and type-checks; **not run inside VS Code yet** |
 | MCP-server fallback mode (§9) | not started (optional) |
 
-`npm test` runs 57 tests: 51 in core, 6 in the worker daemon. On Windows many fail because the fake CLI is a shebang
+`npm test` runs 60 tests: 54 in core (one only on Windows), 6 in the worker daemon. On Windows many fail because the fake CLI is a shebang
 script and git converts line endings. The end-to-end tests drive the real orchestrator,
 git and processes. Only the two model CLIs are replaced, by a scripted fake (`packages/core/test/fixtures/fake-cli.mjs`).
 
@@ -74,6 +74,7 @@ Other commands: `harness history verify|tail|stats|export [--csv]|compact`, `har
   prompts/*.md       optional system-prompt overrides (`system_prompt: prompts/reviewer.md`)
   studio/*.yaml      optional character-sheet overrides
   run/               per-run generated files; in .git/info/exclude, deleted when each CLI exits
+  worktrees/         per-task checkouts; in .git/info/exclude, removed after use
 ```
 
 Override layers, lowest first: built-in defaults (`harness defaults`), then `~/.harness/roles.yaml`, then

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+// Windows can't spawn `.cmd` files such as npm directly; cross-spawn runs them through cmd.exe with escaping.
+import spawn from "cross-spawn";
 import YAML from "yaml";
 import { killGroup } from "../runners/process.js";
 import { stripApiKeys } from "../runners/env.js";
@@ -80,6 +81,8 @@ export function buildPresetArgv(
     const v = String(raw);
     if (spec.pattern && !new RegExp(spec.pattern).test(v)) throw new PresetError(`preset ${name}: param ${k} does not match ${spec.pattern}`);
     if (/[\0\n\r]/.test(v)) throw new PresetError(`preset ${name}: param ${k} contains control characters`);
+    // cmd.exe may read these again inside a `.cmd` file, even when escaped.
+    if (process.platform === "win32" && /[&|<>^%!"]/.test(v)) throw new PresetError(`preset ${name}: param ${k} contains Windows shell characters`);
     values[k] = v;
   }
   return tokenize(preset.run).map((tok) =>
@@ -112,7 +115,9 @@ export function runPreset(
     const child = spawn(argv[0]!, argv.slice(1), {
       cwd: preset.cwd ? join(opts.cwd, preset.cwd) : opts.cwd,
       env: stripApiKeys(process.env).env,
-      detached: true,
+      // Process groups are POSIX-only; on Windows a detached cmd.exe loses its children's output.
+      detached: process.platform !== "win32",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -120,8 +125,8 @@ export function runPreset(
     const add = (d: Buffer) => {
       if (out.length < max) out += d.toString("utf8");
     };
-    child.stdout.on("data", add);
-    child.stderr.on("data", add);
+    child.stdout!.on("data", add);
+    child.stderr!.on("data", add);
     const timer = setTimeout(() => {
       timedOut = true;
       killGroup(child, "SIGTERM");

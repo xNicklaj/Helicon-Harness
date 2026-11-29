@@ -20,6 +20,7 @@ export function exec(cmd: string, args: string[], opts: ExecOptions = {}): Promi
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const out: Buffer[] = [];

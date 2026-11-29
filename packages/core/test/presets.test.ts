@@ -21,6 +21,17 @@ describe("presets", () => {
     expect(() => buildPresetArgv("t", p, {})).toThrow(/missing param/);
   });
 
+  it("runs npm, which is a .cmd file on Windows", async () => {
+    const r = await runPreset("v", { run: "npm --version" }, {}, { cwd: tmp() });
+    expect(r.exit_code).toBe(0);
+    expect(r.output.trim()).toMatch(/^\d+\./);
+  });
+
+  it.runIf(process.platform === "win32")("rejects params cmd.exe could reinterpret", () => {
+    const p = { run: "npm run {script}", params: { script: {} } };
+    for (const bad of ["a&calc", "a|b", "%PATH%", 'a"b']) expect(() => buildPresetArgv("t", p, { script: bad })).toThrow(/shell characters/);
+  });
+
   it("runs a preset and captures exit code and output", async () => {
     const r = await runPreset("echo", { run: "sh -c 'echo hi; exit 3'" }, {}, { cwd: tmp() });
     expect(r.exit_code).toBe(3);

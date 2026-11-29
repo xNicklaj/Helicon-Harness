@@ -51,7 +51,8 @@ export function runManaged(o: ManagedProcessOptions): Promise<ManagedProcessResu
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
-      child = spawn(o.cmd, o.args, { cwd: o.cwd, env: o.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      // detached = own process group (POSIX only). On Windows it drops the console, so every grandchild opens a window.
+      child = spawn(o.cmd, o.args, { cwd: o.cwd, env: o.env, detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     } catch (e) {
       resolve({ code: null, signal: null, stderr: "", durationMs: 0, spawnError: String(e) });
       return;
