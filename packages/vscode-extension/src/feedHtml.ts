@@ -3,7 +3,7 @@ export function html(showRaw: boolean): string {
   return /* html */ `<!doctype html><html><head><meta charset="utf-8">
 <style>
   body { display: flex; flex-direction: column; min-height: 100vh; box-sizing: border-box; margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 0 12px; }
-  #status { position: sticky; top: 0; display: flex; gap: 8px; padding: 8px; margin-bottom: 8px; background: var(--vscode-editor-background); border: 2px solid var(--vscode-progressBar-background); border-radius: 4px; font-weight: 600; }
+  #status { position: sticky; top: 0; z-index: 1; /* faded text (opacity < 1) would otherwise paint over it */ display: flex; gap: 8px; padding: 8px; margin-bottom: 8px; background: var(--vscode-editor-background); border: 2px solid var(--vscode-progressBar-background); border-radius: 4px; font-weight: 600; }
   #status[hidden] { display: none; }
   #status[data-state="waiting"] { border-color: var(--vscode-editorWarning-foreground); }
   #status[data-state="done"] { border-color: var(--vscode-testing-iconPassed); }
