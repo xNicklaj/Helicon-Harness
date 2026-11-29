@@ -5,7 +5,7 @@ import type { Family, Finding, TaskSpec, WorkerResult } from "../schemas/index.j
 import type { WorkEnv } from "../vcs/adapter.js";
 import { GitAdapter } from "../vcs/git.js";
 import { CancelledError, ids, type MergedTask, type RunContext } from "./context.js";
-import { failureSummaryPrompt, rawFailureHistory, reviewPrompt, workerPrompt, type CheckOutput } from "./prompts.js";
+import { failureLines, failureSummaryPrompt, rawFailureHistory,reviewPrompt, workerPrompt, type CheckOutput } from "./prompts.js";
 import { newId } from "../util/ids.js";
 
 export type TaskOutcome =
@@ -129,7 +129,8 @@ type AttemptResult =
 async function failureHistory(ctx: RunContext, task: TaskSpec, failures: FailureRecord[], attempt: number): Promise<string | undefined> {
   if (!failures.length) return undefined;
   const raw = rawFailureHistory(failures);
-  if (!ctx.project.layered.config.summarize_failures || raw.length < 1500) return raw;
+  const withLines = (body: string) => [failureLines(failures), body].filter(Boolean).join("\n\n");
+  if (!ctx.project.layered.config.summarize_failures || raw.length < 1500) return withLines(raw);
   const r = await ctx.invoker.invoke({
     role: "summarizer",
     schema: "failure_summary",
@@ -139,7 +140,7 @@ async function failureHistory(ctx: RunContext, task: TaskSpec, failures: Failure
     ids: ids(ctx, task.id, attempt),
     signal: ctx.signal,
   });
-  return r.ok ? r.value.summary : raw.slice(-6000);
+  return withLines(r.ok ? r.value.summary : raw.slice(-6000));
 }
 
 async function prepareEnv(ctx: RunContext, task: TaskSpec, attempt: number): Promise<{ env: WorkEnv; release?: () => void }> {

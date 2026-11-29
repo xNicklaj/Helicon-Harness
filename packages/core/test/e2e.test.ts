@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createHarness, type HarnessEvent, type Harness } from "../src/index.js";
 import { fakeClis, git, makeRepo, tmp } from "./helpers.js";
 
-const COMMANDS = `tests:\n  run: node -e "process.exit(require('fs').readFileSync('feature.txt','utf8').trim()==='good'?0:1)"\nlint:\n  run: 'node -e ""'\n`;
+const COMMANDS = `tests:\n  run: node -e "const ok=require('fs').readFileSync('feature.txt','utf8').trim()==='good';if(!ok)console.log('FAIL feature.txt');process.exit(ok?0:1)"\nlint:\n  run: 'node -e ""'\n`;
 
 const route = { complexity: "normal", planning_tier: "frontier", rationale: "multi-step" };
 const scan = { engine: "none", summary: "Tiny repo with a README." };
@@ -113,6 +113,7 @@ describe("end to end (fake CLIs)", () => {
     expect(workers.map((c) => `${c.model}`)).toEqual(["haiku", "haiku", "sonnet"]);
     expect(workers[1]!.argv[workers[1]!.argv.indexOf("--effort") + 1]).toBe("high");
     expect(workers[1]!.prompt).toContain("previous_attempts_failed");
+    expect(workers[1]!.prompt).toContain("Failing output lines:\nAttempt 1, tests:\nFAIL feature.txt");
     // fresh from base: the rejected junk file never landed
     expect(existsSync(join(repo, "junk.txt"))).toBe(false);
     const outcomes = events.filter((e) => e.type === "attempt.resolved").map((e) => e.data.outcome);

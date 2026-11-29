@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { FinalReview, Finding, PlanReview, ScanSummary, TaskSpec, WorkerResult } from "../schemas/index.js";
 
 /** How the free text in results should read: the user sees it in the feed. */
@@ -158,6 +159,24 @@ export function rawFailureHistory(attempts: Array<{ model: string; diffStat: str
         .join("\n"),
     )
     .join("\n\n");
+}
+
+// shortcut: matches common test and compiler output (vitest, tsc, pytest, TAP); add patterns when a runner's failures don't show up.
+const FAILURE_LINE = /[×✗✖✕]|^\s*→|\bFAIL(ED)?\b|\b\w*Error\b|\berror TS\d+|\bnot ok\b/;
+
+/** The lines naming each failure, taken from the whole output: truncation and summaries can drop them. */
+export function failureLines(attempts: Array<{ failing: CheckOutput[] }>): string {
+  const sections = attempts.flatMap((a, i) =>
+    a.failing.flatMap((c) => {
+      const lines = stripVTControlCharacters(c.output)
+        .split(/\r?\n/)
+        .filter((l) => FAILURE_LINE.test(l) && !/^\s*[✓✔]/.test(l))
+        .map((l) => l.trim().slice(0, 300));
+      // The first lines matter most: later ones tend to repeat them with stack detail.
+      return lines.length ? [`Attempt ${i + 1}, ${c.preset}:\n${[...new Set(lines)].join("\n").slice(0, 3000)}`] : [];
+    }),
+  );
+  return sections.length ? `Failing output lines:\n${sections.join("\n\n")}` : "";
 }
 
 export function followupPrompt(request: string, tasks: TaskSpec[], review: FinalReview): string {
