@@ -115,6 +115,24 @@ describe("end to end (fake CLIs)", () => {
     h.close();
   });
 
+  it("runs the tests preset for a task that lists no checks", async () => {
+    const { h, events } = setup({
+      router: [route],
+      scanner: [scan],
+      planner: [{ questions: [], tasks: [task("t1", [], { checks: [] })] }],
+      plan_reviewer: [{ findings: [], summary: "ok" }],
+      worker: [{ structured: done(), writes: { "feature.txt": "bad" } }, { structured: done(), writes: { "feature.txt": "good" } }],
+      reviewer: [accept],
+      final_reviewer: [accept],
+    });
+    const s = await h.orchestrator.run({ prompt: "Add the feature" });
+    expect(s.status).toBe("promoted");
+    // the failing preset rejects the first attempt even though the reviewer accepted it
+    expect(events.filter((e) => e.type === "attempt.resolved").map((e) => e.data.outcome)).toEqual(["rejected", "accepted"]);
+    expect(events.some((e) => e.type === "preset.ran" && e.data.preset === "tests")).toBe(true);
+    h.close();
+  });
+
   it("rolls back the whole run when the result is rejected; the user's branch never moves", async () => {
     const { repo, h, events } = setup(
       {

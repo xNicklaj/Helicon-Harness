@@ -90,8 +90,9 @@ unreal_tests:
   params: { filter: { pattern: "^[A-Za-z0-9_.]+$" } }
 ```
 
-Task specs can list `checks: [tests, lint]`. The harness runs these presets itself on every candidate and passes the
-real output to the reviewer. A failing check counts as a failed attempt.
+Task specs can list `checks: [tests, lint]`; a task that lists none gets `tests`, if that preset exists. The harness
+runs these presets itself on every candidate and passes the real output to the reviewer. A failing check counts as a
+failed attempt.
 
 ## Guarantees and where they are enforced
 

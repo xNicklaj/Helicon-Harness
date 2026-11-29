@@ -1,0 +1,4 @@
+# Named command presets. Agents run them through harness-mcp's run_preset tool; never through a shell.
+# `check` reinstalls first: a worktree has no packages of its own, so tests would use the main checkout's code.
+tests:
+  run: npm run check

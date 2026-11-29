@@ -65,6 +65,8 @@ export function commitMessage(ctx: RunContext, task: TaskSpec, summary: string, 
 export async function runTask(ctx: RunContext, task: TaskSpec): Promise<TaskOutcome> {
   const cfg = ctx.project.layered.config;
   const workerRole = cfg.roles.worker!;
+  // Checks are optional in a plan; without this a task can merge with nothing run.
+  if (!task.checks?.length && ctx.project.presets.tests) task.checks = ["tests"];
   const ladder = buildLadder(cfg, {
     tier: task.tier ?? workerRole.tier ?? "strong",
     family: task.worker ?? (workerRole.family as Family | undefined) ?? "claude",

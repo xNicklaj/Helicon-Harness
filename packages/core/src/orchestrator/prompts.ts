@@ -27,6 +27,8 @@ and a short rationale. Return no findings if the plan is good. Never modify file
 - Stay within files_in_scope unless the task cannot be done otherwise (say so in notes_for_reviewer).
 - Do not commit; the harness snapshots your changes.
 - Use the run_preset tool (harness MCP server) to run tests/lint/build; there is no shell.
+  If you don't have that tool, don't report blocked just because you couldn't run anything: say in notes_for_reviewer
+  that the change is untested. The harness runs the task's checks itself after you finish.
 - Finish with the structured result: status done|blocked|failed, a factual summary, files_changed, commands_run.`,
   reviewer: `You review another model's change for one task. Judge it against the acceptance criteria and the real command
 output you are given (and can re-run with run_preset), not on whether it looks good. Verdict "accept" only if every criterion is met.
