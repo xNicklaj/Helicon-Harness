@@ -193,7 +193,8 @@ async function runAttempt(ctx: RunContext, task: TaskSpec, step: LadderStep, att
   const history = await failureHistory(ctx, task, failures, attempt);
   const { env, release } = await prepareEnv(ctx, task, attempt);
   const persona = personaFor(ctx.project.cast, { family: step.family, tier: step.tier, model: "" }, "display_only").name;
-  const journal = ctx.journals?.linesFor(persona, { files: task.files_in_scope, kind: task.kind }) ?? [];
+  // Studio lessons (user rejection feedback) have no files, so query them unfiltered.
+  const journal = ctx.journals ? [...ctx.journals.linesFor(persona, { files: task.files_in_scope, kind: task.kind }), ...ctx.journals.linesFor("studio", {})] : [];
   let released = false;
   const releaseOnce = () => {
     if (!released && release) release();

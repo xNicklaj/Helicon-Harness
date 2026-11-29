@@ -286,7 +286,7 @@ export class Orchestrator {
     let answers: Record<string, string> = {};
     let feedback: string | undefined;
     for (let replan = 0; replan < 4; replan++) {
-      const journal = this.journals.linesFor("Calliope", {});
+      const journal = [...this.journals.linesFor("Calliope", {}), ...this.journals.linesFor("studio", {})];
       let { plan, family } = await this.invokePlanner(ctx, route.planning_tier, planPrompt({ request: ctx.request, scan: ctx.scan, presets, answers, feedback, journal }));
       // Clarifying questions first.
       let qRounds = 0;
@@ -300,7 +300,7 @@ export class Orchestrator {
         if (resp.type === "answer.given") answers = { ...answers, ...resp.answers };
         else if (resp.type === "approval.denied") return undefined;
         this.bus.emit({ type: "answer.given", actor: "user", run: ctx.run.runId, data: { answers } });
-        ({ plan, family } = await this.invokePlanner(ctx, route.planning_tier, planPrompt({ request: ctx.request, scan: ctx.scan, presets, answers, feedback })));
+        ({ plan, family } = await this.invokePlanner(ctx, route.planning_tier, planPrompt({ request: ctx.request, scan: ctx.scan, presets, answers, feedback, journal })));
       }
       this.bus.emit({ type: "plan.proposed", actor: "agent:planner", run: ctx.run.runId, data: { round: 0, tasks: plan.tasks, notes: plan.notes } });
 
@@ -330,7 +330,7 @@ export class Orchestrator {
           if (!rv.value.findings.length) lastReview = undefined;
           break;
         }
-        const revised = await this.invokePlanner(ctx, route.planning_tier, planPrompt({ request: ctx.request, scan: ctx.scan, presets, answers, feedback, previous: plan.tasks, review: rv.value }));
+        const revised = await this.invokePlanner(ctx, route.planning_tier, planPrompt({ request: ctx.request, scan: ctx.scan, presets, answers, feedback, journal, previous: plan.tasks, review: rv.value }));
         plan = revised.plan;
         family = revised.family;
         declined.push(...(plan.declined ?? []));
