@@ -28,6 +28,8 @@ export const HARNESS_MCP_PATH = fileURLToPath(import.meta.url);
 
 /** Compiled entry point (maps src/*.ts to dist/*.js when running from sources, e.g. under tests). */
 export function harnessMcpEntry(): string {
+  // Bundlers (the VS Code extension) ship harness-mcp as its own file and point here.
+  if (process.env.HELICON_HARNESS_MCP) return process.env.HELICON_HARNESS_MCP;
   return HARNESS_MCP_PATH.endsWith(".ts") ? HARNESS_MCP_PATH.replace(/([\\/])src([\\/])/, "$1dist$2").replace(/\.ts$/, ".js") : HARNESS_MCP_PATH;
 }
 

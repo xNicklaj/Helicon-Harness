@@ -1,9 +1,9 @@
-import { createRequire } from "node:module";
+import AjvImport from "ajv";
 import type { ErrorObject, ValidateFunction, Options } from "ajv";
 
-// ajv ships CJS; load it through require to get the constructor under NodeNext.
+// ajv ships CJS: depending on the loader the class is the import itself or its `.default`.
 type AjvLike = { compile(schema: object): ValidateFunction };
-const AjvCtor = createRequire(import.meta.url)("ajv").default as new (o: Options) => AjvLike;
+const AjvCtor = (((AjvImport as unknown as { default?: unknown }).default ?? AjvImport) as unknown) as new (o: Options) => AjvLike;
 
 export type Tier = "frontier" | "strong" | "fast";
 export type Family = "claude" | "gemini";

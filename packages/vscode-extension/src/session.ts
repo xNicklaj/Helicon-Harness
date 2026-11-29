@@ -1,0 +1,44 @@
+import * as vscode from "vscode";
+import { createHarness, type Harness, type HarnessEvent } from "@helicon/core";
+
+/** One harness per workspace folder, driven in-process (core is a library; the UI only subscribes). */
+export class HarnessSession implements vscode.Disposable {
+  readonly harness: Harness;
+  readonly events: HarnessEvent[] = [];
+  private emitter = new vscode.EventEmitter<HarnessEvent>();
+  readonly onEvent = this.emitter.event;
+  activeRun?: string;
+
+  constructor(readonly folder: vscode.WorkspaceFolder, extensionPath: string) {
+    process.env.HELICON_HARNESS_MCP ??= `${extensionPath}/dist/harness-mcp.js`;
+    const cfg = vscode.workspace.getConfiguration("helicon");
+    this.harness = createHarness({
+      projectRoot: folder.uri.fsPath,
+      machine: undefined,
+      binaries: { claude: cfg.get("claudePath", "claude"), agy: cfg.get("agyPath", "agy") },
+    });
+    this.harness.bus.subscribe((e) => {
+      if (e.type === "cli.event" || e.type === "usage.turn") return; // too chatty for the feed
+      this.events.push(e);
+      if (this.events.length > 5000) this.events.splice(0, 1000);
+      if (e.type === "run.started") this.activeRun = e.run;
+      if (e.type === "run.finished") this.activeRun = undefined;
+      this.emitter.fire(e);
+    });
+  }
+
+  async start(prompt: string, attachments: string[] = []): Promise<void> {
+    if (this.activeRun) throw new Error("a run is already active in this workspace");
+    const s = await this.harness.orchestrator.run({ prompt, attachments });
+    vscode.window.showInformationMessage(`Helicon run ${s.runId}: ${s.status}${s.error ? ` (${s.error})` : ""}`);
+  }
+
+  cancel(): void {
+    this.harness.bus.respond({ type: "cancel", run: this.activeRun, reason: "cancelled from VS Code" });
+  }
+
+  dispose(): void {
+    this.harness.close();
+    this.emitter.dispose();
+  }
+}
