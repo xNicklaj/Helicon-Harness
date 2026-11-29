@@ -61,11 +61,13 @@ describe("end to end (fake CLIs)", () => {
       router: "haiku@claude",
       scanner: "gemini-4-hydrogen@agy",
       planner: "opus@claude",
-      plan_reviewer: "gemini-4-carbon-high@agy",
+      plan_reviewer: "gemini-4-carbon@agy",
       worker: "sonnet@claude",
       reviewer: "gemini-4-carbon@agy",
-      final_reviewer: "gemini-4-carbon-high@agy",
+      final_reviewer: "gemini-4-carbon@agy",
     });
+    const planReview = calls.find((c) => c.role === "plan_reviewer")!;
+    expect(planReview.argv[planReview.argv.indexOf("--effort") + 1]).toBe("high");
     // workers run in worktrees, never in the main checkout
     for (const c of calls.filter((c) => c.role === "worker")) expect(c.cwd).not.toBe(repo);
     // workers get harness-mcp and never Bash
