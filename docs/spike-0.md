@@ -12,6 +12,19 @@ so the results only change configuration, never the orchestrator:
 | Diversion commands | `DvFlavor` in `packages/core/src/vcs/diversion.ts` |
 | Editor save / revert / reload | `.harness/project.yaml` → `editor.mcp.tools` or `editor.cli` |
 
+## Results (2026-11-29, Windows 11, Claude Code 2.1.318, agy 1.5.20)
+
+The automated probes pass. Ticked items below were checked with small real calls; unticked ones are still open.
+
+**Claude token accounting** (found here, fixed in `runners/stream.ts` and `runners/base.ts`):
+
+- `assistant` events carry only the starting output count. Final per-turn counts come from `message_delta`
+  (`--include-partial-messages`).
+- Run totals come from `result.modelUsage`, because `result.usage` leaves out subagents and background calls.
+  `usage.mismatch` compares main-loop turns with `result.usage`.
+- `modelUsage` and `total_cost_usd` cover the whole session, so a resumed run records the difference.
+- Subagent turns are only partly streamed, so per-turn rows add up to less than the run total.
+
 ## Automated part
 
 ```sh
@@ -26,8 +39,8 @@ This makes a few tiny **fast-tier** calls on your subscriptions. It checks:
   `apiKeySource` in the init event (it must be `none`, meaning the subscription login is used), per-message `usage`
   (counts unique message ids), `result.usage`, `--strict-mcp-config` with a per-run `harness-mcp`, `--max-turns`,
   and `--resume`.
-- `agy --version`, flags in `--help`, `agy models`, and `agy -p --output-format stream-json` without a TTY. If it
-  prints 0 lines (the known dropped-stdout bug), it retries through `script(1)`. When the PTY run works, set
+- `agy --version`, flags in `--help`, `agy models`, and `agy --output-format stream-json` with the prompt on stdin, without a TTY. If it
+  prints 0 lines, it retries through `script(1)` (not available on Windows). If only the PTY run works, set
   `pty: "script"` in `AgyFlavor`.
 
 ## Manual part
@@ -37,31 +50,32 @@ Tick these off and write the results into the report or this file.
 ### Both CLIs
 - [ ] Usage really counts against the **subscription**. Check each account's usage page after the spike runs.
       Overage / "extra usage" billing is **off** in both accounts.
-- [ ] First-run trust prompts in a brand-new worktree: does a headless run block? If so, write the CLI's project
-      trust settings before launch (add it to the runner's `build()`).
+- [x] First-run trust prompts: neither CLI blocked in a brand-new directory.
 - [ ] Quota error text for each CLI. Check that `looksLikeQuota` / `parseRetryAfter` in `runners/stream.ts` match it,
       and add the real strings to the tests.
 
 ### Claude Code
-- [ ] `--tools` / `--allowedTools` / `--disallowedTools`: confirm that a role with `tools: [Read, Grep, Glob]` cannot edit.
-- [ ] `--permission-mode dontAsk` for read-only roles and `acceptEdits` for workers: no prompt blocks.
-- [ ] `--settings` JSON string accepted.
-- [ ] Subagents: run a task that spawns one. Check that its turns carry `parent_tool_use_id`, that the `result` total
-      includes them, and that no `usage.mismatch` event appears. Worker roles have subagents off by default
-      (`allow_subagents: false` → `--disallowedTools Task,Agent`).
+- [x] A role with `tools: [Read, Grep, Glob]` could not edit.
+- [x] `dontAsk` (read-only) and `acceptEdits` (worker): no prompt blocked.
+- [x] `--settings` JSON string accepted.
+- [x] Subagents: turns carry `parent_tool_use_id`; run totals include them and no `usage.mismatch` appears.
+      Worker roles have subagents off by default (`allow_subagents: false` → `--disallowedTools Task,Agent`).
 
 ### Antigravity (`agy`)
-- [ ] How the system prompt is injected. The default `prompt_prefix` never touches `AGENTS.md`. If `agy` can read
-      rules from a separate file, set `systemPrompt: { strategy: "rules_file", flag: "<flag>" }`. The file is written
-      to `.harness/run/` and deleted on exit.
-- [ ] How far project-level permissions and MCP config can **narrow** user settings. Read-only agy roles are enforced
-      by throwaway worktrees either way (design §5).
-- [ ] Schema-enforced output: the flag name and the event that carries `structured_output`.
-- [ ] Per-turn and per-run usage fields (the parser accepts `usage`, `stats` and `usageMetadata`).
-- [ ] Resume flag (`--conversation` vs `--resume`).
-- [ ] Effort as a model-id suffix (`gemini-4-hydrogen-xhigh`) or as a flag.
-- [ ] Adding a per-run MCP server (`harness-mcp`). If it works, set `mcpConfigFlag`. Without it, agy workers have no
-      `run_preset`: their acceptance checks still run, because the harness runs `checks` itself.
+- [x] System prompt: `prompt_prefix` is followed. `--help` shows no rules-file flag.
+- [ ] Narrowing: in the default headless mode file writes are **allowed** and shell commands auto-denied.
+      `--settings '{"permissions":{"deny":["write_file(*)"]}}'` blocks writes (not wired into the runner; read-only
+      agy roles still rely on throwaway worktrees, design §5). `--mode plan` wrote no workspace file. Project-level
+      config files were not tested.
+- [x] `--json-schema`; the final `result` event carries `result.structured_output`.
+- [x] Usage: per turn in `step_update.usage`, totals in `result.usage` (`input_tokens`, `output_tokens` including
+      `thinking_tokens`, `cache_read_tokens`). After a resume the totals cover the whole conversation, so the parser
+      sums the turns. Whether subagent turns appear as steps is untested.
+- [x] Resume: `--conversation <id>`.
+- [x] Effort: base model id plus `--effort`. Only Hydrogen and Neon accept `xhigh`, none accepts `max`; the
+      runner clamps. `-p`/`--print` takes the prompt as its value, so the runner sends the prompt on stdin instead.
+- [x] Per-run MCP server: **not available**. There is no flag, `--settings` rejects `mcpServers`, and `agy mcp add`
+      edits the user's config. agy workers have no `run_preset`; acceptance checks still run in the harness.
 
 ### Editors
 - [ ] Repeated connect/disconnect of unreal-mcp / unity-mcp across sequential CLI runs.

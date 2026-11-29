@@ -40,9 +40,35 @@ function addUsage(a: UsageTotals, b: UsageTotals): void {
   a.cache_read_tokens += b.cache_read_tokens;
 }
 
+type Ev = Record<string, unknown>;
+type ToolResults = Array<{ tool: string; size: number }>;
+
+/** agy nests each payload under its event name; maps one event onto the Claude shape. */
+function fromAgy(ev: Ev): Ev[] {
+  const name = String(ev.event);
+  const p = (ev[name] ?? {}) as Ev;
+  const session_id = ev.conversation_id ?? p.conversation_id;
+  if (name === "init") return [{ ...p, type: "system", subtype: "init", session_id }];
+  if (name === "result") {
+    // agy's totals cover the whole conversation, so a --resume would count twice: usage comes from the turns.
+    // shortcut: usage agy doesn't report per step (possibly subagents) is missed; diff the totals if that matters.
+    return [{ ...p, type: "result", subtype: p.status, session_id, is_error: p.status !== "SUCCESS", result: p.response || p.error, usage: undefined, num_turns: undefined }];
+  }
+  const id = `step_${p.step_index}`;
+  if (p.step_type === "agent_response" && p.usage) return [{ type: "assistant", session_id, message: { id, usage: p.usage } }];
+  if (p.step_type === "tool" && p.state !== "ACTIVE") {
+    const info = (p.tool_info ?? {}) as { parameters?: unknown; output?: unknown; error?: { message?: string } };
+    return [
+      { type: "assistant", session_id, message: { content: [{ type: "tool_use", id, name: p.tool_name, input: info.parameters }] } },
+      { type: "user", session_id, message: { content: [{ type: "tool_result", tool_use_id: id, content: info.output ?? info.error?.message ?? "" }] } },
+    ];
+  }
+  return [{ type: name, session_id }];
+}
+
 /**
  * Parses a CLI's stream-json output (Claude Code's format; Antigravity's is
- * mapped onto the same fields where it reports them). Emits `cli.event`,
+ * mapped onto the same fields by `fromAgy`). Emits `cli.event`,
  * `tool.called` and `usage.turn` events; keeps the raw transcript.
  */
 export class StreamAccumulator {
@@ -52,12 +78,16 @@ export class StreamAccumulator {
   initEvent?: Record<string, unknown>;
   finalText?: string;
   turnUsage = zeroUsage();
+  /** `turnUsage` without subagent turns: what Claude's `result.usage` covers. */
+  mainUsage = zeroUsage();
   readonly transcript: string[] = [];
   readonly nonJson: string[] = [];
   private seenMessages = new Set<string>();
   private toolNames = new Map<string, string>();
   /** Tool results that entered the context since the last assistant turn. */
-  private pendingResults: Array<{ tool: string; size: number }> = [];
+  private pendingResults: ToolResults = [];
+  /** Per parent: a message announced by a partial `message_start`, still waiting for its final usage. */
+  private open = new Map<string | undefined, { id: string; usage: Ev; results: ToolResults }>();
 
   constructor(
     private bus: EventBus,
@@ -67,18 +97,58 @@ export class StreamAccumulator {
   ) {}
 
   handleLine(line: string): void {
-    this.transcript.push(line);
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let ev: Record<string, unknown>;
+    let ev: Record<string, unknown> | undefined;
     try {
-      ev = JSON.parse(trimmed);
+      ev = JSON.parse(line);
     } catch {
-      this.nonJson.push(line);
-      return;
+      if (line.trim()) this.nonJson.push(line);
     }
+    // Token-by-token deltas are read for usage only; they would swamp the transcript and the history.
+    if (ev?.type === "stream_event") return this.handlePartial(ev);
+    this.transcript.push(line);
     if (!ev || typeof ev !== "object") return;
-    this.handleEvent(ev);
+    for (const e of typeof ev.event === "string" ? fromAgy(ev) : [ev]) this.handleEvent(e);
+  }
+
+  /** An `assistant` event only has the starting output count; the final one arrives in `message_delta`. */
+  private handlePartial(ev: Ev): void {
+    const parent = (ev.parent_tool_use_id as string | null | undefined) ?? undefined;
+    const e = (ev.event ?? {}) as { type?: string; message?: { id: string; usage: Ev }; usage?: Ev };
+    if (e.type === "message_start" && e.message) {
+      this.seenMessages.add(e.message.id); // so the `assistant` events don't count it
+      this.open.set(parent, { ...e.message, results: this.pendingResults.splice(0) });
+    }
+    const m = this.open.get(parent);
+    if (e.type === "message_delta" && m) {
+      this.open.delete(parent);
+      this.countTurn(m.id, { ...m.usage, ...e.usage }, parent, m.results);
+    }
+  }
+
+  /** Call when the CLI exits: a killed run still counts what its unfinished messages reported. */
+  flush(): void {
+    for (const [parent, m] of this.open) this.countTurn(m.id, m.usage, parent, m.results);
+    this.open.clear();
+  }
+
+  private countTurn(mid: string | undefined, usage: Ev, parent: string | undefined, results: ToolResults): void {
+    const u = normUsage(usage);
+    addUsage(this.turnUsage, u);
+    if (!parent) addUsage(this.mainUsage, u);
+    this.bus.emit({
+      type: "usage.turn",
+      actor: this.actor,
+      ...this.ids,
+      data: {
+        ...this.dims,
+        ...u,
+        message_id: mid,
+        parent_tool_use_id: parent,
+        subagent: parent ? "true" : undefined,
+        tool: results.map((t) => t.tool).join(",") || undefined,
+        result_size: results.reduce((a, t) => a + t.size, 0) || undefined,
+      },
+    });
   }
 
   private handleEvent(ev: Record<string, unknown>): void {
@@ -120,23 +190,7 @@ export class StreamAccumulator {
       // Count each message once: the stream repeats usage per content block.
       if (usage && (!mid || !this.seenMessages.has(mid))) {
         if (mid) this.seenMessages.add(mid);
-        const u = normUsage(usage);
-        addUsage(this.turnUsage, u);
-        const ctxTool = this.pendingResults.splice(0);
-        this.bus.emit({
-          type: "usage.turn",
-          actor: this.actor,
-          ...this.ids,
-          data: {
-            ...this.dims,
-            ...u,
-            message_id: mid,
-            parent_tool_use_id: parent,
-            subagent: parent ? "true" : undefined,
-            tool: ctxTool.map((t) => t.tool).join(",") || undefined,
-            result_size: ctxTool.reduce((a, t) => a + t.size, 0) || undefined,
-          },
-        });
+        this.countTurn(mid, usage, parent, this.pendingResults.splice(0));
       }
     }
 
@@ -165,7 +219,19 @@ export class StreamAccumulator {
     this.bus.emit({ type: "cli.event", actor: this.actor, ...this.ids, data: { ...summary, cli: this.dims.cli, parent_tool_use_id: parent } });
   }
 
-  /** Authoritative run totals from the CLI's final result event. */
+  /**
+   * Claude's `modelUsage` and cost: the only totals that include subagents and background calls.
+   * They cover the whole session, so a resumed run's share is the difference from the run before.
+   */
+  sessionUsage(): (UsageTotals & { cost_equiv?: number }) | undefined {
+    const r = this.resultEvent;
+    if (!r?.modelUsage) return undefined;
+    const total = zeroUsage();
+    for (const m of Object.values(r.modelUsage as Record<string, Ev>)) addUsage(total, normUsage(m));
+    return { ...total, cost_equiv: typeof r.total_cost_usd === "number" ? r.total_cost_usd : undefined };
+  }
+
+  /** This invocation's totals from the final result event (Claude: main loop only). */
   resultUsage(): (UsageTotals & { turns?: number; duration_ms?: number; cost_equiv?: number }) | undefined {
     const r = this.resultEvent;
     if (!r) return undefined;
@@ -182,7 +248,7 @@ export class StreamAccumulator {
   /** When the CLI printed a single JSON object with the result in it. */
   structuredFromText(): unknown {
     if (this.structured !== undefined) return this.structured;
-    // agy fallback: the last line that parses as an object with structured_output
+    // fallback: the last line that parses as an object with structured_output
     for (let i = this.transcript.length - 1; i >= 0; i--) {
       try {
         const o = JSON.parse(this.transcript[i]!);

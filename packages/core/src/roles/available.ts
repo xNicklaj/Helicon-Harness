@@ -4,8 +4,8 @@ import type { CliName } from "../schemas/index.js";
 
 /**
  * Models each logged-in CLI can actually use (Roles panel dropdowns and
- * pre-run validation). agy: parsed from `agy models` (format confirmed in
- * Spike #0; any token that looks like a model id is taken). claude: aliases
+ * pre-run validation). agy: parsed from `agy models`; the effort suffix is
+ * dropped because the runner passes the base id plus `--effort`. claude: aliases
  * are always accepted; full names are not listable, so only aliases are returned.
  */
 export async function queryAvailableModels(bins: { claude?: string; agy?: string } = {}): Promise<Partial<Record<CliName, string[]>>> {
@@ -26,6 +26,6 @@ export function parseAgyModels(text: string): string[] {
     /* plain text */
   }
   const ids = new Set<string>();
-  for (const m of text.matchAll(/\b((?:gemini|claude)-[a-z0-9.-]+)\b/gi)) ids.add(m[1]!.toLowerCase());
+  for (const m of text.matchAll(/\b((?:gemini|claude)-[a-z0-9.-]+)\b/gi)) ids.add(m[1]!.toLowerCase().replace(/-(low|medium|high|xhigh)$/, ""));
   return [...ids];
 }

@@ -5,10 +5,11 @@ import type { RunRequest } from "./types.js";
 import type { EventBus } from "../events/bus.js";
 
 /**
- * Antigravity CLI flags are not fully documented; everything that Spike #0
- * must confirm lives here so the runner itself never changes.
+ * Antigravity CLI flags are not fully documented; everything version-dependent
+ * lives here. Defaults confirmed by Spike #0 on agy 1.5.20.
  */
 export interface AgyFlavor {
+  /** Takes the prompt as its value, so it is only passed in "arg" mode; piped stdin implies print mode. */
   printFlag: string;
   outputFormatArgs: string[];
   modelFlag: string;
@@ -22,7 +23,8 @@ export interface AgyFlavor {
   /** Used only inside disposable environments (throwaway/worktree). */
   skipPermissionsFlag: string;
   /** Effort encoding: model-id suffix (`gemini-4-hydrogen-xhigh`) or a flag. */
-  effort: { style: "suffix" } | { style: "flag"; flag: string } | { style: "none" };
+  /** `xhigh`: model ids that accept it; no agy model accepts `max`, and the rest stop at `high`. */
+  effort: { style: "suffix" } | { style: "flag"; flag: string; xhigh: string[] } | { style: "none" };
   /** Wrap in a pseudo-terminal (known non-TTY bugs). `script` uses util-linux script(1). */
   pty: "none" | "script";
   /** How the prompt reaches agy. A pty has no clean EOF on stdin, so pty mode always uses "arg". */
@@ -31,7 +33,7 @@ export interface AgyFlavor {
 }
 
 export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
-  printFlag: "-p",
+  printFlag: "--print",
   outputFormatArgs: ["--output-format", "stream-json"],
   modelFlag: "--model",
   systemPrompt: { strategy: "prompt_prefix" },
@@ -39,7 +41,7 @@ export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
   mcpConfigFlag: undefined,
   resumeFlag: "--conversation",
   skipPermissionsFlag: "--dangerously-skip-permissions",
-  effort: { style: "suffix" },
+  effort: { style: "flag", flag: "--effort", xhigh: ["gemini-4-hydrogen", "gemini-4-neon"] },
   pty: "none",
   promptVia: "stdin",
   extraArgs: [],
@@ -71,8 +73,11 @@ export class AgyRunner extends BaseRunner {
       if (!wroteFiles) mkdirSync(runDir, { recursive: true });
       wroteFiles = true;
     };
-    const a: string[] = [f.printFlag, ...f.outputFormatArgs, f.modelFlag, this.modelArg(req)];
-    if (f.effort.style === "flag") a.push(f.effort.flag, req.effort);
+    const a: string[] = [...f.outputFormatArgs, f.modelFlag, this.modelArg(req)];
+    if (f.effort.style === "flag" && req.model.effort_style !== "none") {
+      const over = req.effort === "max" || req.effort === "xhigh";
+      a.push(f.effort.flag, !over ? req.effort : f.effort.xhigh.includes(req.model.id) ? "xhigh" : "high");
+    }
     let prompt = req.prompt;
     if (req.systemPrompt) {
       if (f.systemPrompt.strategy === "rules_file") {
@@ -109,7 +114,7 @@ export class AgyRunner extends BaseRunner {
       if (wroteFiles) rmSync(runDir, { recursive: true, force: true });
     };
     const viaArg = f.pty === "script" || f.promptVia === "arg";
-    if (viaArg) a.push(prompt);
+    if (viaArg) a.push(`${f.printFlag}=${prompt}`);
     if (f.pty === "script") {
       const cmdline = [this.opts.binary, ...a].map(shellQuote).join(" ") + " </dev/null";
       return { cmd: "script", args: ["-q", "-e", "-f", "-c", cmdline, "/dev/null"], stdin: "", cleanup };

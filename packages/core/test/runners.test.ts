@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, DEFAULT_AGY_FLAVOR, EventBus, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
+import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, DEFAULT_AGY_FLAVOR, EventBus, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
 import { fakeClis, tmp } from "./helpers.js";
 
 const model = BUILTIN_DEFAULTS.models[1]!; // sonnet@claude
@@ -45,6 +45,21 @@ describe("claude runner", () => {
     expect(spawned.data.stripped_env).toContain("ANTHROPIC_API_KEY");
   });
 
+  it("takes totals from modelUsage, and only a resumed run's share of them", async () => {
+    const m = (inputTokens: number, outputTokens: number) => ({ haiku: { inputTokens, outputTokens } });
+    const f = fakeClis({ worker: [{ structured: done, modelUsage: m(500, 90), cost: 0.03 }, { structured: done, modelUsage: m(800, 100), cost: 0.05 }] });
+    const bus = new EventBus();
+    const events: HarnessEvent[] = [];
+    bus.subscribe((e) => events.push(e));
+    const runner = new ClaudeRunner(bus, { binary: f.claude });
+    const first = await runner.run(req());
+    expect(first.usage).toMatchObject({ input_tokens: 500, output_tokens: 90, cost_equiv: 0.03 });
+    const second = await runner.run(req({ resumeSessionId: first.sessionId }));
+    expect(second.usage).toMatchObject({ input_tokens: 300, output_tokens: 10 });
+    expect(second.usage!.cost_equiv).toBeCloseTo(0.02);
+    expect(events.some((e) => e.type === "usage.mismatch")).toBe(false);
+  });
+
   it("classifies quota errors with retry-after", async () => {
     const f = fakeClis({ worker: [{ quota: "Claude usage limit reached. Resets in 30 minutes." }] });
     const out = await new ClaudeRunner(new EventBus(), { binary: f.claude }).run(req());
@@ -88,7 +103,7 @@ describe("claude runner", () => {
 });
 
 describe("agy runner", () => {
-  it("injects the system prompt without touching project files and encodes effort as a suffix", async () => {
+  it("injects the system prompt without touching project files and passes effort as a flag", async () => {
     const f = fakeClis({ worker: [{ structured: done }] });
     const gem = BUILTIN_DEFAULTS.models.find((m) => m.id === "gemini-4-hydrogen")!;
     const cwd = tmp();
@@ -98,7 +113,9 @@ describe("agy runner", () => {
     expect(out.status).toBe("ok");
     const call = f.calls()[0]!;
     expect(call.cli).toBe("agy");
-    expect(call.model).toBe("gemini-4-hydrogen-xhigh");
+    expect(call.model).toBe("gemini-4-hydrogen");
+    expect(call.argv[call.argv.indexOf("--effort") + 1]).toBe("xhigh");
+    expect(call.argv).not.toContain("--print"); // it would swallow the next flag as the prompt
     expect(call.prompt).toContain("<harness_instructions>\nsys");
     expect(call.argv).toContain("--dangerously-skip-permissions");
     // generated per-run files are deleted on exit
@@ -113,6 +130,58 @@ describe("agy runner", () => {
     const out = await new AgyRunner(new EventBus(), { binary: f.agy }, { ...DEFAULT_AGY_FLAVOR, pty: "script" }).run(req({ model: gem }));
     expect(out.status).toBe("ok");
     expect(f.calls()[0]!.prompt).toContain("task_id must be");
+  });
+});
+
+describe("claude partial messages", () => {
+  it("counts each message once with its final usage, and an unfinished one on flush", () => {
+    const bus = new EventBus();
+    const events: HarnessEvent[] = [];
+    bus.subscribe((e) => events.push(e));
+    const acc = new StreamAccumulator(bus, { run: "r" }, { cli: "claude" }, "agent:worker");
+    const usage = { input_tokens: 2, output_tokens: 8, cache_read_input_tokens: 5 };
+    const part = (event: object) => ({ type: "stream_event", event, parent_tool_use_id: null });
+    for (const e of [
+      part({ type: "message_start", message: { id: "m1", usage } }),
+      { type: "assistant", message: { id: "m1", usage, content: [] } },
+      part({ type: "content_block_delta" }),
+      part({ type: "message_delta", usage: { ...usage, output_tokens: 120 } }),
+      { type: "assistant", message: { id: "s1", usage, content: [] }, parent_tool_use_id: "tu_1" },
+      part({ type: "message_start", message: { id: "m2", usage } }),
+    ]) acc.handleLine(JSON.stringify(e));
+    expect(acc.turnUsage).toMatchObject({ input_tokens: 4, output_tokens: 128 });
+    acc.flush();
+    expect(acc.turnUsage).toMatchObject({ input_tokens: 6, output_tokens: 136, cache_read_tokens: 15 });
+    expect(acc.mainUsage).toMatchObject({ input_tokens: 4, output_tokens: 128 });
+    expect(events.filter((e) => e.type === "usage.turn")).toHaveLength(3);
+    expect(events.filter((e) => e.type === "cli.event")).toHaveLength(2);
+    expect(acc.transcript).toHaveLength(2);
+  });
+});
+
+describe("agy stream", () => {
+  it("parses nested events and counts only this run's usage on resume", () => {
+    const bus = new EventBus();
+    const events: HarnessEvent[] = [];
+    bus.subscribe((e) => events.push(e));
+    const acc = new StreamAccumulator(bus, { run: "r" }, { cli: "agy" }, "agent:worker");
+    const step = (s: object) => ({ event: "step_update", step_update: { conversation_id: "c1", ...s } });
+    for (const e of [
+      { event: "init", conversation_id: "c1", init: { model: "gemini-4-hydrogen" } },
+      step({ step_index: 5, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: "a" } } }),
+      step({ step_index: 5, state: "DONE", step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: "a" }, output: "abc" } }),
+      step({ step_index: 6, state: "DONE", step_type: "agent_response", usage: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 7 } }),
+      { event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "ok", structured_output: { answer: "pong" }, usage: { input_tokens: 999, output_tokens: 99 } } },
+    ]) acc.handleLine(JSON.stringify(e));
+    expect(acc.sessionId).toBe("c1");
+    expect(acc.initEvent?.model).toBe("gemini-4-hydrogen");
+    expect(acc.structuredFromText()).toEqual({ answer: "pong" });
+    expect(acc.finalText).toBe("ok");
+    expect(acc.resultEvent?.is_error).toBe(false);
+    expect(acc.resultUsage()).toBeUndefined();
+    expect(acc.turnUsage).toMatchObject({ input_tokens: 10, output_tokens: 2, cache_read_tokens: 7 });
+    expect(events.filter((e) => e.type === "tool.called")).toHaveLength(1);
+    expect(events.find((e) => e.type === "usage.turn")!.data).toMatchObject({ tool: "read_file", result_size: 3 });
   });
 });
 

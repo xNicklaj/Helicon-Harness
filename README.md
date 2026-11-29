@@ -22,7 +22,7 @@ docs/
 |---|---|
 | Event stream, history (JSONL + hash chain, blobs, redaction, SQLite index, usage events) | done, tested |
 | Claude runner (flags, stream-json, schema result, process groups, watchdog, API-key stripping, `apiKeySource` guard, quota detection, usage dedupe and reconciliation) | done; tested against a fake CLI |
-| Antigravity runner (same interface; every unverified flag isolated in `AgyFlavor`, optional PTY via `script(1)`) | done; **flags need Spike #0** |
+| Antigravity runner (same interface; every unverified flag isolated in `AgyFlavor`, optional PTY via `script(1)`) | done; flags confirmed on agy 1.5.20 (Spike #0); no per-run MCP |
 | Role configs → CLI flags, generated MCP config, `harness-mcp` with `run_preset` | done, tested |
 | Override layers with per-value provenance, tiers, fallbacks, hard cross-family rule, escalation ladder | done, tested |
 | Orchestrator: route → scan (cached per SHA) → plan → plan review (max 2 rounds) → approval → DAG → per-task loop → final review → follow-ups → approval → promote / roll back | done, end-to-end tested |
@@ -36,7 +36,8 @@ docs/
 | VS Code extension: studio feed + approvals + show-raw, task tree, run-active status bar, main-checkout save watcher, Roles panel, History, "Why did this change?", token dashboard | builds and type-checks; **not run inside VS Code yet** |
 | MCP-server fallback mode (§9) | not started (optional) |
 
-`npm test` runs 54 tests: 48 in core, 6 in the worker daemon. The end-to-end tests drive the real orchestrator,
+`npm test` runs 57 tests: 51 in core, 6 in the worker daemon. On Windows many fail because the fake CLI is a shebang
+script and git converts line endings. The end-to-end tests drive the real orchestrator,
 git and processes. Only the two model CLIs are replaced, by a scripted fake (`packages/core/test/fixtures/fake-cli.mjs`).
 
 ## Quick start
@@ -54,8 +55,7 @@ node /path/to/packages/core/dist/cli/main.js roles --check-models    # resolved 
 node /path/to/packages/core/dist/cli/main.js run "Add save-slot UI to the pause menu"
 ```
 
-First run Spike #0 (`harness spike`, see [docs/spike-0.md](docs/spike-0.md)). The Antigravity flags in particular are
-best guesses until it confirms them.
+Run Spike #0 (`harness spike`, see [docs/spike-0.md](docs/spike-0.md)) on each new machine or CLI version.
 
 `harness run` shows the studio feed in the terminal. It asks for your decisions: clarifying questions, plan approval
 (or feedback to revise), editor actions, and final approval (`approve` / `reject` / `followup`). Ctrl-C cancels and
@@ -129,7 +129,7 @@ passed as `createHarness({ runners })`. That works today when worker and orchest
 
 ## Next steps
 
-1. Run Spike #0 and fill in the flavor configs and model ids.
+1. Finish Spike #0: the unticked items in [docs/spike-0.md](docs/spike-0.md).
 2. Distributed orchestration. Route by `requires` and worker capabilities. Push candidate refs to the shared remote and
    have workers fetch them. Create worktrees on the worker. Run remote engine tasks through `acquire_lock` /
    `release_lock`, and send scan/plan jobs to the worker that already has the repo.

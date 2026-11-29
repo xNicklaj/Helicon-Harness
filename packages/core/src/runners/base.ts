@@ -27,6 +27,8 @@ export interface RunnerOptions {
 
 export abstract class BaseRunner implements CliRunner {
   abstract readonly cli: "claude" | "agy";
+  /** Last session totals per session id, to take a resumed run's share. */
+  private sessionTotals = new Map<string, NonNullable<ReturnType<StreamAccumulator["sessionUsage"]>>>();
   constructor(
     protected bus: EventBus,
     protected opts: RunnerOptions,
@@ -97,7 +99,28 @@ export abstract class BaseRunner implements CliRunner {
     }
 
     const transcriptBlob = this.opts.history?.putBlob(acc.transcript.join("\n"));
-    const usage = acc.resultUsage();
+    acc.flush();
+    const loop = acc.resultUsage();
+    let usage = loop;
+    const session = acc.sessionUsage();
+    if (loop && session) {
+      const prior = req.resumeSessionId ? this.sessionTotals.get(req.resumeSessionId) : undefined;
+      if (acc.sessionId) this.sessionTotals.set(acc.sessionId, session);
+      if (!req.resumeSessionId) usage = { ...loop, ...session };
+      else if (prior) {
+        usage = {
+          ...loop,
+          input_tokens: session.input_tokens - prior.input_tokens,
+          output_tokens: session.output_tokens - prior.output_tokens,
+          cache_write_tokens: session.cache_write_tokens - prior.cache_write_tokens,
+          cache_read_tokens: session.cache_read_tokens - prior.cache_read_tokens,
+          cost_equiv: session.cost_equiv === undefined || prior.cost_equiv === undefined ? undefined : session.cost_equiv - prior.cost_equiv,
+        };
+      } else {
+        // shortcut: resuming a session this process never ran counts the main loop only; persist totals if that happens in practice.
+        usage = { ...loop, cost_equiv: undefined };
+      }
+    }
     const outcome: RunOutcome = {
       status: "ok",
       exitCode: res.code,
@@ -155,10 +178,11 @@ export abstract class BaseRunner implements CliRunner {
         duration_ms: usage?.duration_ms ?? res.durationMs,
       },
     });
-    if (usage) {
+    // Compares like with like: main-loop turns against the main-loop total.
+    if (loop) {
       const tol = this.opts.reconcileTolerance ?? 0.02;
-      const a = acc.turnUsage.input_tokens + acc.turnUsage.output_tokens;
-      const b = usage.input_tokens + usage.output_tokens;
+      const a = acc.mainUsage.input_tokens + acc.mainUsage.output_tokens;
+      const b = loop.input_tokens + loop.output_tokens;
       if (b > 0 && Math.abs(a - b) / b > tol) {
         this.bus.emit({ type: "usage.mismatch", actor: "harness", ...ids, data: { turn_sum: a, result_total: b, cli: this.cli, role: req.role } });
       }

@@ -75,7 +75,7 @@ describe("roles", () => {
 
 describe("validation and model discovery", () => {
   it("parses agy model listings", () => {
-    expect(parseAgyModels("Available models:\n  gemini-4-argon (default)\n  gemini-4-hydrogen-xhigh\n  claude-opus-5-5\n")).toEqual(["gemini-4-argon", "gemini-4-hydrogen-xhigh", "claude-opus-5-5"]);
+    expect(parseAgyModels("Available models:\n  gemini-4-argon (default)\n  gemini-4-hydrogen-xhigh\n  claude-opus-5-5\n")).toEqual(["gemini-4-argon", "gemini-4-hydrogen", "claude-opus-5-5"]);
     expect(parseAgyModels(JSON.stringify([{ id: "gemini-4-carbon" }]))).toEqual(["gemini-4-carbon"]);
   });
 

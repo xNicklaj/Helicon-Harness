@@ -11,8 +11,8 @@ import { colors } from "./format.js";
  * Spike #0 (§10): probes both CLIs on this machine and writes a report.
  * Makes a few tiny real model calls on your subscriptions (fast tier only).
  */
-const CLAUDE_FLAGS = ["--print", "--output-format", "--input-format", "--json-schema", "--model", "--effort", "--append-system-prompt", "--tools", "--allowedTools", "--disallowedTools", "--mcp-config", "--strict-mcp-config", "--permission-mode", "--settings", "--setting-sources", "--resume", "--verbose"];
-const AGY_FLAGS = ["-p", "--print", "--output-format", "--model", "--conversation", "--resume", "--dangerously-skip-permissions", "--json-schema", "--rules", "--mcp-config"];
+const CLAUDE_FLAGS = ["--print", "--output-format", "--input-format", "--json-schema", "--model", "--effort", "--append-system-prompt", "--tools", "--allowedTools", "--disallowedTools", "--mcp-config", "--strict-mcp-config", "--permission-mode", "--settings", "--setting-sources", "--resume", "--verbose", "--include-partial-messages"];
+const AGY_FLAGS = ["--print", "--output-format", "--model", "--effort", "--conversation", "--dangerously-skip-permissions", "--json-schema", "--settings", "--rules", "--mcp-config"];
 
 type Probe = { name: string; ok: boolean | null; detail: string };
 
@@ -44,7 +44,7 @@ export async function runSpike(o: { claude: string; agy: string; out?: string })
   writeFileSync(join(repo, "README.md"), "spike\n");
   await exec("git", ["add", "-A"], { cwd: repo });
   await exec("git", ["-c", "user.name=spike", "-c", "user.email=spike@localhost", "commit", "-qm", "init"], { cwd: repo });
-  const wt = join(repo, "..", `${repo.split("/").pop()}-wt`);
+  const wt = `${repo}-wt`;
   await exec("git", ["worktree", "add", "-q", "--detach", wt], { cwd: repo });
   const schema = { type: "object", required: ["answer"], properties: { answer: { type: "string" } }, additionalProperties: false };
   const removed = stripApiKeys(process.env).removed;
@@ -81,16 +81,17 @@ export async function runSpike(o: { claude: string; agy: string; out?: string })
   const av = await tryExec(o.agy, ["--version"]);
   add("agy installed", av.code === 0, av.stdout.trim() || av.stderr.trim());
   if (av.code === 0) {
-    const help = (await tryExec(o.agy, ["--help"])).stdout + (await tryExec(o.agy, ["help"])).stdout;
+    const h0 = await tryExec(o.agy, ["--help"]);
+    const help = h0.stdout + h0.stderr;
     add("agy flags in --help", null, AGY_FLAGS.map((f) => `${f}:${help.includes(f) ? "yes" : "no"}`).join(" "));
     const models = await tryExec(o.agy, ["models"]);
     add("agy models (record exact ids!)", models.code === 0, models.stdout.trim().split("\n").slice(0, 30).join(" | "));
-    const h = await headless(o.agy, ["-p", "--output-format", "stream-json", "Reply with the single word pong."], wt, "", 120_000);
-    add("agy headless without TTY", h.lines.length > 0 && !h.r.killedBy, `exit ${h.r.code}${h.r.killedBy ? " killed by " + h.r.killedBy : ""}, ${h.lines.length} lines (0 lines = dropped-stdout bug → set pty: script)`);
-    add("agy stream-json parses", h.events.length > 0, h.events.slice(0, 5).map((e) => e.type ?? Object.keys(e).join("/")).join(", "));
-    add("agy usage reporting", h.events.some((e) => e.usage || e.stats || e.usageMetadata) ? true : null, "inspect the raw lines in the report");
+    const h = await headless(o.agy, ["--output-format", "stream-json"], wt, "Reply with the single word pong.", 120_000);
+    add("agy headless without TTY", h.lines.length > 0 && !h.r.killedBy, `exit ${h.r.code}${h.r.killedBy ? " killed by " + h.r.killedBy : ""}, ${h.lines.length} lines ${h.lines.length ? "" : ` ${h.r.stderr.slice(0, 300)} (exit 0 with 0 lines = dropped-stdout bug → set pty: script)`}`);
+    add("agy stream-json parses", h.events.length > 0, h.events.slice(0, 5).map((e) => e.event ?? e.type ?? Object.keys(e).join("/")).join(", "));
+    add("agy usage reporting", h.events.some((e) => e.result?.usage) ? true : null, JSON.stringify(h.events.find((e) => e.result)?.result?.usage ?? null));
     if (!h.lines.length) {
-      const p = await headless("script", ["-q", "-e", "-f", "-c", `${o.agy} -p --output-format stream-json 'Reply with pong.' </dev/null`, "/dev/null"], wt, "", 120_000);
+      const p = await headless("script", ["-q", "-e", "-f", "-c", `${o.agy} --output-format stream-json --print='Reply with pong.' </dev/null`, "/dev/null"], wt, "", 120_000);
       add("agy via script(1) pty", p.lines.length > 0, `${p.lines.length} lines`);
     }
     add("agy rules from a separate file", null, "manual: check docs/flags for a rules path; harness default is prompt_prefix (never touches AGENTS.md)");

@@ -3,18 +3,18 @@ import type { HarnessConfig } from "./types.js";
 /**
  * Built-in defaults (lowest override layer). Model ids are the exact strings
  * each CLI expects: Claude Code takes floating aliases; Antigravity ids come
- * from `agy models` and must be confirmed in Spike #0 (docs/spike-0.md).
+ * from `agy models` without the effort suffix (confirmed in docs/spike-0.md).
  */
 export const BUILTIN_DEFAULTS: HarnessConfig = {
   models: [
     { id: "opus", cli: "claude", family: "claude", tier: "frontier", label: "Opus 5.5", effort_style: "flag" },
     { id: "sonnet", cli: "claude", family: "claude", tier: "strong", label: "Sonnet", effort_style: "flag" },
     { id: "haiku", cli: "claude", family: "claude", tier: "fast", label: "Haiku", effort_style: "flag" },
-    { id: "gemini-4-argon", cli: "agy", family: "gemini", tier: "frontier", label: "Gemini 4 Argon", effort_style: "suffix" },
-    { id: "gemini-4-carbon", cli: "agy", family: "gemini", tier: "strong", label: "Gemini 4 Carbon", effort_style: "suffix" },
-    { id: "gemini-4-hydrogen", cli: "agy", family: "gemini", tier: "fast", label: "Gemini 4 Hydrogen", effort_style: "suffix" },
+    { id: "gemini-4-argon", cli: "agy", family: "gemini", tier: "frontier", label: "Gemini 4 Argon", effort_style: "flag" },
+    { id: "gemini-4-carbon", cli: "agy", family: "gemini", tier: "strong", label: "Gemini 4 Carbon", effort_style: "flag" },
+    { id: "gemini-4-hydrogen", cli: "agy", family: "gemini", tier: "fast", label: "Gemini 4 Hydrogen", effort_style: "flag" },
     // Opus is also offered through agy on Google AI Pro (same seat: still Calliope, still family claude).
-    { id: "claude-opus-5-5", cli: "agy", family: "claude", tier: "frontier", label: "Opus 5.5 (agy)", effort_style: "suffix" },
+    { id: "claude-opus-5-5", cli: "agy", family: "claude", tier: "frontier", label: "Opus 5.5 (agy)", effort_style: "flag" },
   ],
   roles: {
     router: { tier: "fast", family: "claude", effort: "low", tools: [], environment: "throwaway", max_turns: 2 },

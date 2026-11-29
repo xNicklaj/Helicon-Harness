@@ -24,7 +24,7 @@ export class ClaudeRunner extends BaseRunner {
   }
 
   buildArgs(req: RunRequest): string[] {
-    const a: string[] = ["-p", "--output-format", "stream-json", "--verbose", "--input-format", "text"];
+    const a: string[] = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--input-format", "text"];
     a.push("--model", req.model.id);
     if (req.model.effort_style !== "none") a.push("--effort", req.effort);
     if (req.systemPrompt) a.push("--append-system-prompt", req.systemPrompt);

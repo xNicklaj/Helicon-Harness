@@ -3,7 +3,7 @@
 //   FAKE_CLI=claude|agy, FAKE_SCENARIO=<json file>, FAKE_STATE=<dir>, FAKE_LOG=<jsonl file>
 // Scenario: { "<role>": [response, ...] } consumed in order per role ("<role>@<cli>" first if present).
 // Response: { structured, writes: {path: content}, deletes: [path], quota: "text", exit, sleepMs,
-//             noResult, text, usage, apiKeySource, hang }
+//             noResult, text, usage, modelUsage, cost, apiKeySource, hang }
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, openSync, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -34,7 +34,7 @@ const arg = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : un
 const resume = arg("--resume") ?? arg("--conversation");
 const model = arg("--model");
 const keys = [`${role}@${cli}`, role, "default"];
-const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "apiKeySource", "hang"];
+const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "modelUsage", "cost", "apiKeySource", "hang"];
 const raw = lock(() => {
   for (const k of keys) {
     const list = scenario[k];
@@ -77,5 +77,5 @@ if (resp.quota) {
 const taskId = (stdin.match(/task_id must be "([^"]+)"/) ?? [])[1] ?? "unknown";
 let structured = resp.noResult ? undefined : JSON.parse(JSON.stringify(resp.structured ?? {}).replaceAll("$TASK", taskId));
 const total = { input_tokens: usage.input_tokens * 2, output_tokens: usage.output_tokens * 2, cache_read_input_tokens: (usage.cache_read_input_tokens ?? 0) * 2, cache_creation_input_tokens: 0 };
-out({ type: "result", subtype: "success", is_error: false, result: resp.text ?? "done", session_id: session, num_turns: 2, duration_ms: 5, total_cost_usd: 0.01, usage: total, ...(structured !== undefined ? { structured_output: structured } : {}) });
+out({ type: "result", subtype: "success", is_error: false, result: resp.text ?? "done", session_id: session, num_turns: 2, duration_ms: 5, total_cost_usd: resp.cost ?? 0.01, usage: total, modelUsage: resp.modelUsage, ...(structured !== undefined ? { structured_output: structured } : {}) });
 process.exit(resp.exit ?? 0);
