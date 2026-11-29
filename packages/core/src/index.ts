@@ -37,3 +37,7 @@ export * from "./orchestrator/orchestrator.js";
 export * from "./transport/transport.js";
 export * from "./harness.js";
 export * from "./roles/validate.js";
+export * from "./util/exec.js";
+export * from "./util/ids.js";
+export * from "./util/async.js";
+export * from "./util/hash.js";
