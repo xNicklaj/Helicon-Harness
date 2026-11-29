@@ -122,7 +122,7 @@ export class Orchestrator {
       bus: this.bus,
       invoker: this.invoker,
       run,
-      request: input.prompt,
+      request: input.attachments?.length ? `${input.prompt}\n\nAttached files (read them as context):\n${input.attachments.map((a) => `- ${a}`).join("\n")}` : input.prompt,
       mainLock: new OwnedLock(),
       mergeLock: new OwnedLock(),
       signal: controller.signal,
