@@ -19,7 +19,7 @@ import { HistoryLog } from "../history/log.js";
 import { HistoryIndex } from "../history/index-db.js";
 import { loadProject } from "../orchestrator/project.js";
 import { EventBus } from "../events/bus.js";
-import { colors, formatEvent } from "./format.js";
+import { colors, finalReviewLines, formatEvent } from "./format.js";
 import { runSpike } from "./spike.js";
 
 interface Args {
@@ -157,7 +157,7 @@ async function handleApproval(bus: EventBus, e: HarnessEvent, rl: ReturnType<typ
     for (const t of d.tasks as any[]) console.log(`  ${t.id}: ${t.outcome}${t.attempts ? ` after ${t.attempts} attempt(s)` : ""}`);
     console.log(`  files changed: ${(d.files as string[]).join(", ") || "(none)"}`);
     console.log(colors.dim(`  inspect: git diff ${String(d.base).slice(0, 10)} ${String(d.integration).slice(0, 10)}`));
-    if (d.final_review) for (const f of d.final_review.findings as any[]) console.log(`  final review [${f.severity}] ${f.rationale}`);
+    for (const l of finalReviewLines(d)) console.log(l);
     console.log(`  tokens: ${d.tokens.total} (wasted ${d.tokens.wasted})`);
     if (yes) return bus.respond({ type: "approval.granted", approvalId: id, choice: "approve" });
     const choices = d.choices as string[];

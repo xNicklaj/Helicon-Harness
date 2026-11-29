@@ -11,6 +11,13 @@ const c = {
 
 export const colors = c;
 
+/** Final-review lines for the result approval: findings, or a notice when the review did not run. */
+export function finalReviewLines(d: Record<string, any>): string[] {
+  if (d.final_review) return (d.final_review.findings as any[]).map((f) => `  final review [${f.severity}] ${f.rationale}`);
+  if (d.final_review_error) return [c.yellow("Final review did not run: " + d.final_review_error)];
+  return [];
+}
+
 /** Facts-first one-line rendering of an event for the terminal feed (personas only as name labels). */
 export function formatEvent(e: HarnessEvent, verbose = false): string | undefined {
   const d = e.data as Record<string, any>;
