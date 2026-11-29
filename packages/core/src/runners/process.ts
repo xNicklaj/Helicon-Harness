@@ -1,4 +1,6 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
+// On Windows cross-spawn runs shebang scripts as `node <file>` without cmd.exe, so multi-line args survive.
+import spawn from "cross-spawn";
 import { createInterface } from "node:readline";
 
 export type KillReason = "wall" | "inactivity" | "cancel";

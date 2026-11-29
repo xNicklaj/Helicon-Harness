@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createHarness, type HarnessEvent, type Harness } from "../src/index.js";
 import { fakeClis, git, makeRepo, tmp } from "./helpers.js";
 
-const COMMANDS = `tests:\n  run: sh -c 'test "$(cat feature.txt 2>/dev/null)" = "good"'\nlint:\n  run: "true"\n`;
+const COMMANDS = `tests:\n  run: node -e "process.exit(require('fs').readFileSync('feature.txt','utf8').trim()==='good'?0:1)"\nlint:\n  run: 'node -e ""'\n`;
 
 const route = { complexity: "normal", planning_tier: "frontier", rationale: "multi-step" };
 const scan = { engine: "none", summary: "Tiny repo with a README." };
@@ -211,7 +211,7 @@ describe("end to end (fake CLIs)", () => {
 
   it("runs engine tasks in the main checkout under the lock; Claude reviews them with read-only editor tools", async () => {
     const files = {
-      ".harness/project.yaml": "engine: unity\neditor:\n  cli:\n    save_all: \"true\"\n    revert_unsaved: \"true\"\n    reload: \"true\"\n",
+      ".harness/project.yaml": "engine: unity\neditor:\n  cli:\n    save_all: 'node -e \"\"'\n    revert_unsaved: 'node -e \"\"'\n    reload: 'node -e \"\"'\n",
       ".harness/mcp-groups.yaml": "unity-mcp:\n  command: node\n  args: [\"-e\", \"0\"]\n",
     };
     const { repo, f, h, events } = setup(

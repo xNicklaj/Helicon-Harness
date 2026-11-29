@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, chmodSync, readFileSync, existsS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 export const FAKE = resolve(__dirname, "fixtures/fake-cli.mjs");
 
@@ -19,6 +20,7 @@ export function makeRepo(files: Record<string, string> = { "README.md": "# demo\
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.name", "Tester");
   git(dir, "config", "user.email", "tester@example.com");
+  git(dir, "config", "core.autocrlf", "false"); // Windows git would otherwise turn written LF files into CRLF
   for (const [p, c] of Object.entries(files)) {
     mkdirSync(join(dir, p, ".."), { recursive: true });
     writeFileSync(join(dir, p), c);
@@ -38,7 +40,9 @@ export function fakeClis(scenario: Record<string, unknown>) {
   const log = join(dir, "calls.jsonl");
   const mk = (name: string) => {
     const p = join(dir, name);
-    writeFileSync(p, `#!/bin/sh\nFAKE_CLI=${name} FAKE_SCENARIO='${scen}' FAKE_STATE='${state}' FAKE_LOG='${log}' exec node '${FAKE}' "$@"\n`);
+    // A node shebang script, not sh or .cmd: cross-spawn runs it as `node <file>` on Windows, and cmd.exe would cut multi-line args.
+    const env = { FAKE_CLI: name, FAKE_SCENARIO: scen, FAKE_STATE: state, FAKE_LOG: log };
+    writeFileSync(p, `#!/usr/bin/env node\nObject.assign(process.env, ${JSON.stringify(env)});\nimport(${JSON.stringify(pathToFileURL(FAKE).href)}).catch((e) => { console.error(e); process.exit(1); });\n`);
     chmodSync(p, 0o755);
     return p;
   };

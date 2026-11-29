@@ -9,7 +9,7 @@ describe("harness-mcp", () => {
     const dir = tmp();
     const events = join(dir, "events.jsonl");
     const spec: McpSpec = {
-      presets: { hello: { run: "sh -c 'echo hello {who}'", params: { who: { pattern: "^[a-z]+$" } } } },
+      presets: { hello: { run: "node -e \"console.log('hello', process.argv[1])\" {who}", params: { who: { pattern: "^[a-z]+$" } } } },
       cwd: dir,
       events_file: events,
       role: "worker",

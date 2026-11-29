@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_DEFAULTS, EventBus, GitAdapter, workerResultSchema, type HarnessEvent, type RunRequest } from "@helicon/core";
@@ -109,7 +109,7 @@ describe("worker daemon", () => {
     const c = new WorkerClient({ url, token: "secret-token-123", fleet: "fleet1", orchestratorId: "o1" }, new EventBus());
     writeFileSync(join(repo, "dirty.txt"), "x");
     expect((await c.syncMain({ project: "p", sha: target })).ok).toBe(false);
-    execFileSync("rm", [join(repo, "dirty.txt")]);
+    rmSync(join(repo, "dirty.txt"));
     expect(await c.syncMain({ project: "p", sha: target })).toEqual({ ok: true });
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("b\n");
     await d.close();

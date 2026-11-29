@@ -51,7 +51,7 @@ describe("presets", () => {
   }, 15000);
 
   it("runs a preset and captures exit code and output", async () => {
-    const r = await runPreset("echo", { run: "sh -c 'echo hi; exit 3'" }, {}, { cwd: tmp() });
+    const r = await runPreset("echo", { run: "node -e \"console.log('hi'); process.exit(3)\"" }, {}, { cwd: tmp() });
     expect(r.exit_code).toBe(3);
     expect(r.output.trim()).toBe("hi");
     const missing = await runPreset("x", { run: "definitely-not-a-binary-xyz" }, {}, { cwd: tmp() });

@@ -124,7 +124,7 @@ describe("agy runner", () => {
     expect(!existsSync(runDir) || readdirSync(runDir).length === 0).toBe(true);
   });
 
-  it("can wrap in a pty via script(1)", async () => {
+  it.runIf(process.platform !== "win32")("can wrap in a pty via script(1)", async () => {
     const f = fakeClis({ worker: [{ structured: done }] });
     const gem = BUILTIN_DEFAULTS.models.find((m) => m.id === "gemini-4-carbon")!;
     const out = await new AgyRunner(new EventBus(), { binary: f.agy }, { ...DEFAULT_AGY_FLAVOR, pty: "script" }).run(req({ model: gem }));
