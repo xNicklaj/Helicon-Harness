@@ -77,27 +77,31 @@ export function html(showRaw: boolean): string {
   #viewer { max-width: 92vw; padding: 8px; text-align: right; color: var(--vscode-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
   #viewer img { display: block; max-width: 100%; max-height: 80vh; }
   #viewer::backdrop { background: rgba(0, 0, 0, .65); }
-  .recap { min-width: 0; margin-top: 8px; }
-  .recap .bar { display: flex; height: 10px; overflow: hidden; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: var(--vscode-editor-background); }
-  .recap .seg { display: block; height: 100%; }
-  /* One theme color at four strengths, so the steps differ in lightness in light and dark themes alike. */
-  .recap .s-models { background: color-mix(in srgb, var(--vscode-foreground) 80%, var(--vscode-editor-background)); }
-  .recap .s-tests { background: color-mix(in srgb, var(--vscode-foreground) 55%, var(--vscode-editor-background)); }
-  .recap .s-you { background: color-mix(in srgb, var(--vscode-foreground) 32%, var(--vscode-editor-background)); }
-  .recap .s-other { background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-editor-background)); }
-  .recap .s-stage { background: var(--vscode-progressBar-background); }
-  .recap .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; }
-  .recap .swatch { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border: 1px solid var(--vscode-panel-border); border-radius: 2px; }
-  .recap .stages { list-style: none; padding: 0; }
-  .recap .stage { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(40px, 1fr) auto; gap: 8px; align-items: center; margin: 3px 0; overflow-wrap: anywhere; }
-  .recap .stage .bar { height: 6px; }
-  .recap .scroll { max-width: 100%; overflow-x: auto; }
-  .recap table { border-collapse: collapse; font-size: 12px; }
-  .recap th, .recap td { padding: 2px 10px 2px 0; text-align: left; vertical-align: top; }
-  .recap th { border-bottom: 1px solid var(--vscode-panel-border); }
+  .recap { display: flex; flex-direction: column; gap: 12px; max-width: 560px; min-width: 0; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; font-variant-numeric: tabular-nums; }
+  .recap section { border-top: 1px solid var(--vscode-panel-border); padding-top: 8px; }
+  .recap h4 { margin: 0 0 4px; font-size: 12px; }
+  .recap .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; }
+  .recap .total { font-size: 22px; font-weight: 600; line-height: 1.2; }
+  .recap .bar { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: 2px; }
+  .recap .seg { min-width: 2px; }
+  /* Tests lean toward the text color so they differ from Models in lightness too; waiting is striped. */
+  .recap .s-models { background: var(--vscode-charts-blue); }
+  .recap .s-tests { background: color-mix(in srgb, var(--vscode-charts-yellow) 70%, var(--vscode-foreground)); }
+  .recap .s-you { background: repeating-linear-gradient(45deg, var(--vscode-descriptionForeground) 0 3px, transparent 3px 6px); }
+  .recap .s-other { background: color-mix(in srgb, var(--vscode-foreground) 25%, var(--vscode-editor-background)); }
+  .recap ul, .recap ol { list-style: none; margin: 0; padding: 0; }
+  .recap li { margin: 0; }
+  .recap .legend { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 6px; font-size: 12px; }
+  .recap .swatch { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
+  .recap .stage { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(36px, auto); gap: 8px; align-items: center; margin: 3px 0; overflow-wrap: anywhere; }
+  .recap .stage .bar { height: 8px; }
+  .recap table { width: 100%; border-collapse: collapse; }
+  .recap th, .recap td { padding: 2px 0 2px 8px; text-align: left; vertical-align: baseline; }
+  .recap th { font-size: 11px; font-weight: normal; }
+  .recap th:first-child { font-size: 12px; font-weight: 600; }
+  .recap th:first-child, .recap td:first-child { padding-left: 0; }
   .recap .num { text-align: right; white-space: nowrap; }
-  .recap .timeline { padding-left: 20px; }
-  .recap .scroll:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+  .recap .timeline li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 </style></head><body class="${showRaw ? "showraw" : ""}">
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>

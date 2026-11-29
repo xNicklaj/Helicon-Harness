@@ -163,14 +163,14 @@ describe("run recap card", () => {
     runId: "r1", tasks: 2, modelRuns: 5, tokens: 1234, totalMs: 600_000, activeMs: 480_000,
     split: { models: 300_000, tests: 120_000, you: 120_000, other: 60_000 },
     stages: [
-      { label: "Planning", ms: 30_000 },
+      { label: "Planning", ms: 30_000, split: { models: 20_000, tests: 0, you: 10_000, other: 0 } },
       { label: "t1", task: "t1", ms: 250_000, rejected: 2 },
       { label: "t1-fix", task: "t1-fix", ms: 100_000, rejected: 0 },
       { label: "Final review", ms: 45_000 },
     ],
     models: [
-      { persona: "Athena", model: "fast-model", role: "worker", runs: 1, ms: 20_000, tokens: 10 },
-      { persona: "Apollo", model: "big-model", role: "reviewer", runs: 4, ms: 3_792_000, tokens: 1224 },
+      { persona: "Athena", model: "fast-model", roles: ["worker"], runs: 1, ms: 20_000, tokens: 10 },
+      { persona: "Apollo", model: "big-model", roles: ["plan_reviewer", "reviewer"], runs: 4, ms: 3_792_000, tokens: 402_300 },
     ],
     costs: { tests: { runs: 3, ms: 120_000 }, rejected: [{ task: "t1", attempts: 2, ms: 65_000 }] },
     timeline: [{ at: 1, label: "worker run · t1", who: "Apollo/worker", ms: 12_000 }, { at: 2, label: "Attempt 1 rejected · t1", who: "harness" }],
@@ -180,33 +180,38 @@ describe("run recap card", () => {
   const at = (o: string, ...parts: string[]) => parts.map((p) => o.indexOf(p));
   const sorted = (xs: number[]) => xs.every((x, i) => x >= 0 && (i === 0 || x > xs[i - 1]!));
 
-  it("formats durations in a short form", () => {
-    expect([45_000, 192_000, 3_720_000, undefined].map(duration)).toEqual(["45s", "3m 12s", "1h 02m", "unknown"]);
+  it("formats durations as a clock", () => {
+    expect([45_000, 192_000, 3_720_000, undefined].map(duration)).toEqual(["0:45", "3:12", "1:02:00", "unknown"]);
   });
 
   it("shows header, split legend, stages, models by time, costs and a closed timeline, in order", () => {
     const o = renderRecap(recap());
-    expect(sorted(at(o, "Accepted", "Run recap", "2 task(s)", "5 model run(s)", "1234 tokens", "total 10m 0s", "without your waits 8m 0s", '<div class="bar"',
-      "Models 5m 0s (50%)", "Tests 2m 0s (20%)", "You 2m 0s (20%)", "Other 1m 0s (10%)", "Planning", ">t1 <", "2 rejected", "t1-fix", "Final review",
-      "Apollo", "Athena", "What cost the most", "3 test run(s), 2m 0s in total", "t1: 2 rejected attempt(s), 1m 5s", "<details><summary>Full timeline</summary>"))).toBe(true);
-    expect(o).toContain("1h 03m"); // Apollo's 3792s
+    expect(sorted(at(o, "Accepted", "Run recap", "2 tasks", "5 model runs", "1k tokens", ">10:00<", "8:00 without your waits", '<div class="bar"',
+      "Models 5:00 · 50%", "Tests 2:00 · 20%", "You 2:00 · 20%", "Other 1:00 · 10%", "Planning", ">t1 <", "2 rejected", "t1-fix", "Final review",
+      "Apollo", "plan review, review", "402k", "Athena", "build", "What cost the most", "Tests ran 3 times: <b>2:00</b>", "2 rejected attempts on t1: <b>1:05</b>", "<details><summary>Full timeline</summary>"))).toBe(true);
+    expect(o).toContain("1:03:12"); // Apollo's 3792s
     expect(o).not.toContain("<details open");
-    expect(o.match(/aria-hidden="true"/g)!.length).toBeGreaterThanOrEqual(5);
+    expect(o).toContain('aria-label="Models 0:20, You 0:10"'); // a stage bar says its parts in words
+    expect(o).toContain('aria-label="Breakdown unknown"');
     expect(o).toContain('style="width:100.00%"'); // the longest stage is the full width
+  });
+
+  it("names Other only once it reaches 1%", () => {
+    expect(renderRecap(recap({ split: { models: 600_000, tests: 0, you: 0, other: 1000 } }))).not.toContain("Other 0:01");
   });
 
   it("leaves out a cost line that does not apply", () => {
     const o = renderRecap(recap({ costs: { rejected: [] } }));
     expect(o).not.toContain("What cost the most");
     const noRejects = renderRecap(recap({ costs: { tests: { runs: 1, ms: 5000 }, rejected: [] } }));
-    expect(noRejects).toContain("1 test run(s), 5s in total");
-    expect(noRejects).not.toContain("rejected attempt");
+    expect(noRejects).toContain("Tests ran once: <b>0:05</b>");
+    expect(noRejects).not.toContain("ejected attempt");
   });
 
   it("shows unknown for missing values and draws no split bar", () => {
-    const o = renderRecap(recap({ totalMs: undefined, activeMs: undefined, split: undefined, stages: [{ label: "Planning" }], models: [{ runs: 1, tokens: 0 }], costs: { tests: { runs: 1 }, rejected: [] } }));
+    const o = renderRecap(recap({ totalMs: undefined, activeMs: undefined, split: undefined, stages: [{ label: "Planning" }], models: [{ roles: [], runs: 1, tokens: 0 }], costs: { tests: { runs: 1 }, rejected: [] } }));
     expect(o).not.toContain('<div class="bar"');
-    expect(o).toContain("total <span");
+    expect(o).toContain('class="total"><span');
     expect(o.match(/unknown/g)!.length).toBeGreaterThanOrEqual(8);
     expect(o).toContain("Models <span class=\"dim\">unknown</span>");
   });
@@ -215,7 +220,7 @@ describe("run recap card", () => {
     const x = "<img src=x onerror=a()>";
     const o = renderRecap(recap({
       stages: [{ label: x, task: x, ms: 1000, rejected: 1 }],
-      models: [{ persona: x, model: x, role: x, runs: 1, ms: 1, tokens: 1 }],
+      models: [{ persona: x, model: x, roles: [x], runs: 1, ms: 1, tokens: 1 }],
       costs: { tests: { runs: 1, ms: 1 }, rejected: [{ task: x, attempts: 1, ms: 1 }] },
       timeline: [{ label: x, who: x, ms: 1 }],
     }));
@@ -234,7 +239,7 @@ describe("run recap card", () => {
     expect(renderEvent(finished("promoted"), () => { throw new Error("log unreadable"); })).toBe(render(finished("promoted")));
   });
 
-  it("styles with theme variables only, in four distinct strengths", () => {
+  it("styles with theme variables only, each part looking different", () => {
     const css = /<style>([\s\S]*)<\/style>/.exec(html(false))![1]!;
     const rules = css.split("\n").filter((l) => l.includes(".recap"));
     expect(rules.length).toBeGreaterThan(5);
@@ -242,9 +247,8 @@ describe("run recap card", () => {
       expect(r.match(/var\(--[\w-]+/g)?.every((v) => v.startsWith("var(--vscode-")) ?? true).toBe(true);
       expect(r).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
     }
-    const strengths = ["models", "tests", "you", "other"].map((k) => Number(new RegExp(`\\.s-${k} \\{[^}]*color-mix\\(in srgb, var\\(--vscode-foreground\\) (\\d+)%`).exec(css)![1]));
-    expect(new Set(strengths).size).toBe(4);
-    expect(strengths).toEqual([...strengths].sort((a, b) => b - a));
+    const fills = ["models", "tests", "you", "other"].map((k) => new RegExp(`\\.s-${k} \\{ background: ([^;]+);`).exec(css)![1]);
+    expect(new Set(fills).size).toBe(4);
   });
 });
 

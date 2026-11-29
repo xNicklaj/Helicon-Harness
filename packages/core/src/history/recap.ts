@@ -15,12 +15,15 @@ export interface RecapStage {
   ms?: number;
   /** Rejected attempts (task rows only). */
   rejected?: number;
+  /** The stage's own time in the same four parts; unknown when any interval of the run is. */
+  split?: RecapSplit;
 }
 
 export interface RecapModel {
   persona?: string;
   model?: string;
-  role?: string;
+  /** Every role this model played, in order of first appearance. */
+  roles: string[];
   runs: number;
   /** CLI time minus the presets this model ran itself. */
   ms?: number;
@@ -205,12 +208,14 @@ export function buildRecap(entries: Iterable<HarnessEvent>, runId: string): RunR
   const complete = !orphanExit && [...testIvs, ...cliIvs, ...waitIvs].every((iv) => len(iv) !== undefined);
   const split = totalMs !== undefined && complete ? splitTime(runStart!, runEnd!, testIvs, cliIvs, waitIvs) : undefined;
 
-  // Models: group by persona, model and role.
+  // Models: one row per persona and model, whatever roles it played.
   const groups = new Map<string, RecapModel & { parts: (number | undefined)[] }>();
   const group = (d: Data) => {
-    const k = `${d.persona ?? ""}|${d.model ?? ""}|${d.role ?? ""}`;
+    const k = `${d.persona ?? ""}|${d.model ?? ""}`;
     let g = groups.get(k);
-    if (!g) groups.set(k, (g = { persona: str(d.persona), model: str(d.model), role: str(d.role), runs: 0, tokens: 0, parts: [] }));
+    if (!g) groups.set(k, (g = { persona: str(d.persona), model: str(d.model), roles: [], runs: 0, tokens: 0, parts: [] }));
+    const role = str(d.role);
+    if (role && !g.roles.includes(role)) g.roles.push(role);
     return g;
   };
   for (const c of clis) {
@@ -229,9 +234,21 @@ export function buildRecap(entries: Iterable<HarnessEvent>, runId: string): RunR
     .map(({ parts, ...m }) => ({ ...m, ms: sum(parts) }))
     .sort((a, b) => (b.ms ?? -1) - (a.ms ?? -1));
 
-  const stages: RecapStage[] = [{ label: "Planning", ms: runStart !== undefined && planned !== undefined ? planned - runStart : undefined }];
-  for (const [id, k] of tasks) stages.push({ label: id, task: id, ms: len(k.iv), rejected: k.rejected });
-  if (rounds.length) stages.push({ label: "Final review", ms: sum(rounds.map(len)) });
+  /** Splits one window of the run, counting only that task's work (no task: planning and final review). */
+  const within = (iv: Iv, task?: string): RecapSplit | undefined => {
+    if (!complete || len(iv) === undefined) return undefined;
+    const of = (l: { e: HarnessEvent; iv: Iv }[]) => l.filter((x) => x.e.task === task).map((x) => x.iv);
+    return splitTime(iv.start!, iv.end!, of(presets), of(clis), of(waits));
+  };
+  const planning = { start: runStart, end: planned };
+  const stages: RecapStage[] = [{ label: "Planning", ms: len(planning), split: within(planning) }];
+  for (const [id, k] of tasks) stages.push({ label: id, task: id, ms: len(k.iv), rejected: k.rejected, split: within(k.iv, id) });
+  if (rounds.length) {
+    const parts = rounds.map((r) => within(r));
+    const add = (k: keyof RecapSplit) => parts.reduce((a, p) => a + p![k], 0);
+    const split = parts.every(Boolean) ? { models: add("models"), tests: add("tests"), you: add("you"), other: add("other") } : undefined;
+    stages.push({ label: "Final review", ms: sum(rounds.map(len)), split });
+  }
 
   const activeMs = totalMs !== undefined && split ? totalMs - split.you : undefined;
   return {

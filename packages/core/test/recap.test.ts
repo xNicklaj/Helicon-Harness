@@ -32,8 +32,9 @@ describe("buildRecap", () => {
       "r1",
     );
     expect(r.split).toEqual({ tests: 30 * S, models: 20 * S, you: 0, other: 50 * S });
-    expect(r.models).toEqual([{ persona: "Ada", model: "m1", role: "worker", runs: 1, ms: 20 * S, tokens: 0 }]);
-    expect(r.stages[0]).toEqual({ label: "Planning", ms: 5 * S });
+    expect(r.models).toEqual([{ persona: "Ada", model: "m1", roles: ["worker"], runs: 1, ms: 20 * S, tokens: 0 }]);
+    expect(r.stages[0]).toEqual({ label: "Planning", ms: 5 * S, split: { tests: 0, models: 0, you: 0, other: 5 * S } });
+    expect(r.stages[1]!.split).toEqual({ tests: 30 * S, models: 20 * S, you: 0, other: 0 });
     expect(r.costs.tests).toEqual({ runs: 1, ms: 30 * S });
     expect(r.timeline.map((s) => [s.label, s.who, s.ms])).toEqual([
       ["worker run · a", "Ada/worker", 50 * S],
@@ -95,7 +96,7 @@ describe("buildRecap", () => {
       ],
       "r1",
     );
-    expect(r.stages.find((s) => s.task === "a")).toEqual({ label: "a", task: "a", ms: 65 * S, rejected: 1 });
+    expect(r.stages.find((s) => s.task === "a")).toEqual({ label: "a", task: "a", ms: 65 * S, rejected: 1, split: { tests: 0, models: 0, you: 0, other: 65 * S } });
     expect(r.costs.rejected).toEqual([{ task: "a", attempts: 1, ms: 30 * S }]);
     expect(r.costs.tests).toBeUndefined();
   });
@@ -111,7 +112,7 @@ describe("buildRecap", () => {
       ],
       "r1",
     );
-    expect(r.stages.at(-1)).toEqual({ label: "Final review", ms: 25 * S });
+    expect(r.stages.at(-1)).toEqual({ label: "Final review", ms: 25 * S, split: { tests: 10 * S, models: 10 * S, you: 0, other: 5 * S } });
     expect(r.timeline.at(-1)).toMatchObject({ label: "Final review accept", who: "Ada/final_reviewer", ms: undefined });
   });
 
@@ -143,6 +144,24 @@ describe("buildRecap", () => {
     const r = buildRecap([ev("run.started", 0), preset(undefined, 4, 30), ev("run.finished", 50)], "r1");
     expect(r.totalMs).toBe(50 * S);
     expect(r.split).toBeUndefined();
+  });
+
+  it("gives a model one row across its roles, and each task stage only its own work", () => {
+    const r = buildRecap(
+      [
+        ev("run.started", 0),
+        ev("task.started", 10, { task: "a" }),
+        ev("task.started", 10, { task: "b" }),
+        ...cli(10, 30, "a", "worker"),
+        ...cli(30, 40, "b", "reviewer"),
+        ev("task.finished", 40, { task: "a" }),
+        ev("task.finished", 40, { task: "b" }),
+        ev("run.finished", 40),
+      ],
+      "r1",
+    );
+    expect(r.models).toEqual([{ persona: "Ada", model: "m1", roles: ["worker", "reviewer"], runs: 2, ms: 30 * S, tokens: 0 }]);
+    expect(r.stages.filter((s) => s.task).map((s) => s.split!.models)).toEqual([20 * S, 10 * S]);
   });
 
   it("counts tokens like tokenSummary and ignores other runs", () => {

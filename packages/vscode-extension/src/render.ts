@@ -227,58 +227,80 @@ export function render(e: HarnessEvent): string | undefined {
 const SEGMENTS = [["models", "Models"], ["tests", "Tests"], ["you", "You"], ["other", "Other"]] as const;
 const unknown = '<span class="dim">unknown</span>';
 
-/** 45s, 3m 12s, 1h 02m. Undefined is "unknown". */
+/** 0:45, 3:12, 1:02:00. Undefined is "unknown". */
 export function duration(ms: number | undefined): string {
   if (ms === undefined || !Number.isFinite(ms)) return "unknown";
   const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60)}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${h ? `${h}:${two(m)}` : m}:${two(s % 60)}`;
 }
 
 const time = (ms: number | undefined) => (ms === undefined ? unknown : duration(ms));
 const text = (s: string | undefined) => (s === undefined || s === "" ? unknown : esc(s));
 const pct = (part: number, whole: number) => (whole > 0 ? Math.max(0, Math.min(100, (part / whole) * 100)) : 0);
+const tokens = (n: number) => (n < 1000 ? String(n) : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(2)}M`);
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const JOBS: Record<string, string> = {
+  router: "route", scanner: "scan", planner: "plan", plan_reviewer: "plan review", worker: "build",
+  reviewer: "review", final_reviewer: "final review", summarizer: "summary", journaler: "journal",
+};
+
+type Split = NonNullable<RunRecap["split"]>;
+const segments = (split: Split) =>
+  SEGMENTS.filter(([k]) => split[k] > 0).map(([k]) => `<span class="seg s-${k}" style="flex:${Number(split[k])} 1 0"></span>`).join("");
 
 /** The run recap card. Every string from the recap goes through `esc`; numbers are formatted here. */
 export function renderRecap(r: RunRecap): string {
   const head =
-    `<div class="verdict good">✓ Accepted</div><div class="label">Run recap</div>` +
-    `<p>${r.tasks} task(s) · ${r.modelRuns} model run(s) · ${r.tokens} tokens · total ${time(r.totalMs)} · without your waits ${time(r.activeMs)}</p>`;
+    `<div class="head"><div><div><span class="good">✓ Accepted</span> <b>Run recap</b></div>` +
+    `<div class="dim">${plural(r.tasks, "task")} · ${plural(r.modelRuns, "model run")} · ${tokens(r.tokens)} tokens</div></div>` +
+    `<div class="num"><div class="total">${time(r.totalMs)}</div><div class="dim">${time(r.activeMs)} without your waits</div></div></div>`;
 
   // The split is all or nothing: a bar with an unknown part would claim more than we know.
   const split = r.split;
   const whole = split ? split.models + split.tests + split.you + split.other : 0;
-  const bar = split
-    ? `<div class="bar" aria-hidden="true">${SEGMENTS.map(([k]) => `<span class="seg s-${k}" style="width:${pct(split[k], whole).toFixed(2)}%"></span>`).join("")}</div>`
-    : "";
-  const legend = `<ul class="legend">${SEGMENTS.map(([k, name]) => `<li><span class="swatch s-${k}" aria-hidden="true"></span>${name} ${split ? `${duration(split[k])} (${Math.round(pct(split[k], whole))}%)` : unknown}</li>`).join("")}</ul>`;
+  const bar = split ? `<div class="bar" aria-hidden="true">${segments(split)}</div>` : "";
+  // "Other" is usually a few seconds of git work, so it is named only once it reaches 1%.
+  const legend = `<ul class="legend">${SEGMENTS.filter(([k]) => k !== "other" || !split || Math.round(pct(split.other, whole)) > 0)
+    .map(([k, name]) => `<li><span class="swatch s-${k}" aria-hidden="true"></span>${name} ${split ? `${duration(split[k])} · ${Math.round(pct(split[k], whole))}%` : unknown}</li>`)
+    .join("")}</ul>`;
 
   const longest = Math.max(0, ...r.stages.map((s) => s.ms ?? 0));
   const stages = `<ul class="stages">${r.stages
     .map((s) => {
-      const width = s.ms === undefined ? 0 : pct(s.ms, longest);
-      const mark = s.rejected ? ` <span class="warn">${s.rejected} rejected</span>` : "";
-      return `<li class="stage"><span>${esc(s.label)}${mark}</span><span class="bar" aria-hidden="true"><span class="seg s-stage" style="width:${width.toFixed(2)}%"></span></span><span>${time(s.ms)}</span></li>`;
+      const parts = s.split;
+      const says = parts ? SEGMENTS.filter(([k]) => parts[k] > 0).map(([k, name]) => `${name} ${duration(parts[k])}`).join(", ") : "Breakdown unknown";
+      const fill = parts ? segments(parts) : '<span class="seg s-other" style="flex:1 1 0"></span>';
+      const line = s.ms === undefined ? "" : `<span class="bar" role="img" aria-label="${says}" title="${says}" style="width:${pct(s.ms, longest).toFixed(2)}%">${fill}</span>`;
+      const mark = s.rejected ? ` <span class="bad">${s.rejected} rejected</span>` : "";
+      return `<li class="stage"><span>${esc(s.label)}${mark}</span><span>${line}</span><span class="num">${time(s.ms)}</span></li>`;
     })
     .join("")}</ul>`;
 
   const models = [...r.models].sort((a, b) => (b.ms ?? -1) - (a.ms ?? -1));
   const table =
-    `<div class="scroll" tabindex="0" role="region" aria-label="Models"><table><thead><tr><th>Persona</th><th>Model</th><th>Did</th><th class="num">Runs</th><th class="num">Time</th><th class="num">Tokens</th></tr></thead><tbody>` +
-    models.map((m) => `<tr><td>${text(m.persona)}</td><td>${text(m.model)}</td><td>${text(m.role)}</td><td class="num">${m.runs}</td><td class="num">${time(m.ms)}</td><td class="num">${m.tokens}</td></tr>`).join("") +
-    `</tbody></table></div>`;
+    `<table><thead><tr><th>Models</th><th class="num">Runs</th><th class="num">Time</th><th class="num">Tokens</th></tr></thead><tbody>` +
+    models
+      .map((m) => {
+        const did = m.roles.map((role) => esc(JOBS[role] ?? role)).join(", ") || unknown;
+        return `<tr><td><b>${text(m.persona)}</b> <span class="dim">${text(m.model)} · ${did}</span></td><td class="num">${m.runs}</td><td class="num">${time(m.ms)}</td><td class="num">${tokens(m.tokens)}</td></tr>`;
+      })
+      .join("") +
+    `</tbody></table>`;
 
   const costs: string[] = [];
-  if (r.costs.tests) costs.push(`${r.costs.tests.runs} test run(s), ${time(r.costs.tests.ms)} in total`);
-  for (const c of r.costs.rejected) costs.push(`${esc(c.task)}: ${c.attempts} rejected attempt(s), ${time(c.ms)}`);
-  const cost = costs.length ? `${label("What cost the most")}${list(costs)}` : "";
+  const tests = r.costs.tests;
+  if (tests) costs.push(`Tests ran ${tests.runs === 1 ? "once" : `${tests.runs} times`}: <b>${time(tests.ms)}</b>`);
+  for (const c of r.costs.rejected) costs.push(`${c.attempts === 1 ? "Rejected attempt" : `${c.attempts} rejected attempts`} on ${esc(c.task)}: <b>${time(c.ms)}</b>`);
+  const cost = costs.length ? `<section><h4>What cost the most</h4>${costs.map((c) => `<div>${c}</div>`).join("")}</section>` : "";
 
   const timeline = `<details><summary>Full timeline</summary><ol class="timeline">${r.timeline
-    .map((s) => `<li><span class="who">${text(s.who)}</span> ${esc(s.label)}${s.ms === undefined ? "" : ` <span class="dim">${duration(s.ms)}</span>`}</li>`)
+    .map((s) => `<li><span>${esc(s.label)} <span class="dim">${text(s.who)}</span></span><span class="num">${s.ms === undefined ? "" : duration(s.ms)}</span></li>`)
     .join("")}</ol></details>`;
 
-  return `<div class="recap">${head}${bar}${legend}${label("Stages")}${stages}${label("Models")}${table}${cost}${timeline}</div>`;
+  return `<div class="recap">${head}<div>${bar}${legend}</div><section><h4>Stages</h4>${stages}</section><section>${table}</section>${cost}<section>${timeline}</section></div>`;
 }
 
 /**
