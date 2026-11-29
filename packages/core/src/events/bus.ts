@@ -11,6 +11,8 @@ export class EventBus {
   private listeners = new Set<Listener>();
   private responseListeners = new Set<ResponseListener>();
   private pending = new Map<string, (r: Response) => void>();
+  /** Responses that arrived before anyone waited for them (synchronous UIs). */
+  private early = new Map<string, Response>();
   /** Context merged into every emitted event (project, machine). */
   constructor(public context: { project?: string; machine?: string } = {}) {}
 
@@ -46,6 +48,8 @@ export class EventBus {
       if (waiter) {
         this.pending.delete(r.approvalId);
         waiter(r);
+      } else {
+        this.early.set(r.approvalId, r);
       }
     }
     for (const l of this.responseListeners) l(r);
@@ -60,6 +64,11 @@ export class EventBus {
   waitForResponse(approvalId: string, signal?: AbortSignal): Promise<Response> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason ?? new Error("cancelled"));
+      const early = this.early.get(approvalId);
+      if (early) {
+        this.early.delete(approvalId);
+        return resolve(early);
+      }
       const onAbort = () => {
         this.pending.delete(approvalId);
         reject(signal?.reason ?? new Error("cancelled"));
@@ -70,6 +79,13 @@ export class EventBus {
         resolve(r);
       });
     });
+  }
+
+  /** Emits a request event and waits for its response (waiter registered first). */
+  ask<D extends Record<string, unknown> & { approvalId: string }>(input: EventInput<D>, signal?: AbortSignal): Promise<Response> {
+    const p = this.waitForResponse(input.data.approvalId, signal);
+    this.emit(input);
+    return p;
   }
 
   /** Ids currently waiting for a user response (for UIs that attach late). */

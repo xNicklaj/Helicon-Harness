@@ -28,7 +28,7 @@ export const BUILTIN_CAST: CharacterSheet[] = [
   { name: "Pollux", team: "argo", seat: { family: "gemini", tier: "frontier" }, color: "#b54a4a",
     voice: "Direct and blunt. No softening.", catchphrase: "Straight to it.", scope: "display_only" },
   { name: "Castor", team: "argo", seat: { family: "gemini", tier: "strong" }, color: "#4a7fb5",
-    voice: "Patient and methodical. Works and writes step by step. Plain technical language.", catchphrase: "One thing at a time.", scope: "display_only" },
+    voice: "Patient and methodical; works and writes step by step. Plain technical language.", catchphrase: "One thing at a time.", scope: "display_only" },
   { name: "Atalanta", team: "argo", seat: { family: "gemini", tier: "fast" }, color: "#4ab57f",
     voice: "Sharp-eyed and fast. Writes in short bullets.", catchphrase: "Seen it.", scope: "display_only" },
 ];

@@ -36,3 +36,4 @@ export * from "./orchestrator/task-loop.js";
 export * from "./orchestrator/orchestrator.js";
 export * from "./transport/transport.js";
 export * from "./harness.js";
+export * from "./roles/validate.js";

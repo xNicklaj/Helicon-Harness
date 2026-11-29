@@ -83,3 +83,18 @@ describe("history log", () => {
 });
 
 void join;
+
+import { EventBus as Bus2 } from "../src/index.js";
+describe("event bus", () => {
+  it("delivers a response that arrives before the waiter", async () => {
+    const bus = new Bus2();
+    bus.subscribe((e) => {
+      if (e.type === "approval.requested") bus.respond({ type: "approval.granted", approvalId: String(e.data.approvalId) });
+    });
+    bus.emit({ type: "approval.requested", data: { approvalId: "a1" } });
+    const r = await bus.waitForResponse("a1");
+    expect(r.type).toBe("approval.granted");
+    const r2 = await bus.ask({ type: "approval.requested", data: { approvalId: "a2" } });
+    expect(r2.type).toBe("approval.granted");
+  });
+});

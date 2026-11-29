@@ -28,6 +28,8 @@ export interface InvokeOptions<N extends SchemaName> {
   /** Read-only editor MCP access (reviewers in the main checkout). */
   readOnlyEditor?: boolean;
   journal?: string[];
+  /** Harness-injected context sizes (failure history, scan summary) for the overhead view. */
+  overhead?: Record<string, number>;
   dims?: Record<string, string | number | undefined>;
   signal?: AbortSignal;
 }
@@ -124,7 +126,10 @@ export class RoleInvoker {
       tier: model.tier ?? tier,
       task_kind: o.task?.kind,
       journal_lines: o.journal?.length,
+      journal: o.journal?.length ? o.journal.join("\n") : undefined,
       system_prompt_chars: system.length,
+      persona_chars: persona.promptLine?.length ?? 0,
+      ...Object.fromEntries(Object.entries(o.overhead ?? {}).map(([k, v]) => [`${k}_chars`, v])),
       ...o.dims,
     };
     const base = {

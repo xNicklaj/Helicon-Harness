@@ -192,6 +192,8 @@ async function runAttempt(ctx: RunContext, task: TaskSpec, step: LadderStep, att
   const vcs = ctx.project.vcs;
   const history = await failureHistory(ctx, task, failures, attempt);
   const { env, release } = await prepareEnv(ctx, task, attempt);
+  const persona = personaFor(ctx.project.cast, { family: step.family, tier: step.tier, model: "" }, "display_only").name;
+  const journal = ctx.journals?.linesFor(persona, { files: task.files_in_scope, kind: task.kind }) ?? [];
   let released = false;
   const releaseOnce = () => {
     if (!released && release) release();
@@ -207,8 +209,10 @@ async function runAttempt(ctx: RunContext, task: TaskSpec, step: LadderStep, att
         request: ctx.request,
         failureHistory: history,
         scan: ctx.scan,
-        journal: ctx.journals?.linesFor(personaFor(ctx.project.cast, { family: step.family, tier: step.tier, model: "" }, "display_only").name, { files: task.files_in_scope, kind: task.kind }),
+        journal,
       }),
+      journal,
+      overhead: { failure_history: history?.length ?? 0, scan: ctx.scan?.summary.length ?? 0 },
       cwd: env.dir,
       envKind: env.kind,
       task,
