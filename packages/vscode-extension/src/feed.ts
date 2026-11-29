@@ -49,9 +49,16 @@ export class FeedPanel implements vscode.Disposable {
   private async onMessage(m: { type: string; [k: string]: unknown }): Promise<void> {
     const bus = this.session.harness.bus;
     switch (m.type) {
-      case "start":
-        await this.session.start(String(m.prompt)).catch((e) => vscode.window.showErrorMessage(String(e.message ?? e)));
+      case "start": {
+        const attachments = Array.isArray(m.attachments) ? m.attachments.filter((a): a is string => typeof a === "string") : [];
+        await this.session.start(String(m.prompt), attachments).catch((e) => vscode.window.showErrorMessage(String(e.message ?? e)));
         break;
+      }
+      case "attach": {
+        const picked = await vscode.window.showOpenDialog({ canSelectMany: true });
+        if (picked?.length) void this.panel?.webview.postMessage({ type: "attached", paths: picked.map((u) => u.fsPath) });
+        break;
+      }
       case "approve":
         bus.respond({ type: "approval.granted", approvalId: String(m.approvalId), choice: m.choice as string | undefined });
         break;
@@ -115,17 +122,29 @@ function html(showRaw: boolean): string {
   #raw-toggle { display: block; padding: 8px 0; cursor: pointer; }
   .bad { color: var(--vscode-errorForeground); } .good { color: var(--vscode-testing-iconPassed); }
   #composer { position: fixed; bottom: 0; left: 0; right: 0; padding: 8px 12px; background: var(--vscode-editor-background); border-top: 1px solid var(--vscode-panel-border); }
+  #attachments { list-style: none; margin: 0; padding: 0; font-size: 11px; }
+  #attachments:not(:empty) { margin-bottom: 4px; }
+  #attachments li { display: flex; align-items: center; gap: 6px; }
+  #attachments li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #attachments button { margin: 0; padding: 0 6px; }
 </style></head><body class="${showRaw ? "showraw" : ""}">
 <label id="raw-toggle"><input type="checkbox" id="raw" ${showRaw ? "checked" : ""}>Show raw</label>
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>
-<div id="composer"><textarea id="prompt" rows="3" placeholder="Describe what you want built…" aria-label="Request"></textarea>
-<button id="send">Start run</button><button id="cancel" class="secondary">Cancel run</button></div>
+<div id="composer"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="3" placeholder="Describe what you want built…" aria-label="Request"></textarea>
+<button id="attach" class="secondary" aria-label="Attach files">Attach files</button><button id="send">Start run</button><button id="cancel" class="secondary">Cancel run</button></div>
 <script>
 const vscode = acquireVsCodeApi();
 const log = document.getElementById('log');
 document.getElementById('raw').onchange = (e) => document.body.classList.toggle('showraw', e.target.checked);
-document.getElementById('send').onclick = () => { const p = document.getElementById('prompt'); if (p.value.trim()) vscode.postMessage({ type: 'start', prompt: p.value }); p.value=''; };
+let attachments = [];
+function renderAttachments() {
+  const list = document.getElementById('attachments');
+  list.innerHTML = attachments.map((p, i) => '<li><span>' + esc(p) + '</span><button class="secondary" data-remove="' + i + '" aria-label="Remove attachment">×</button></li>').join('');
+  list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { attachments.splice(Number(b.dataset.remove), 1); renderAttachments(); });
+}
+document.getElementById('attach').onclick = () => vscode.postMessage({ type: 'attach' });
+document.getElementById('send').onclick = () => { const p = document.getElementById('prompt'); if (p.value.trim()) { vscode.postMessage({ type: 'start', prompt: p.value, attachments }); attachments = []; renderAttachments(); } p.value=''; };
 document.getElementById('cancel').onclick = () => vscode.postMessage({ type: 'cancel' });
 const LABELS = { 'route.decided': ['Council', 'routing'], 'scan.completed': ['Council', 'project scan'], 'plan.proposed': ['Council', 'planning'],
   'escalation': ['Calling on an elder', 'escalation to a stronger model'], 'final_review.completed': ['Chorus', 'final review vs your request'],
@@ -193,6 +212,7 @@ function showStatus(s) {
 }
 window.addEventListener('message', (m) => {
   if (m.data.type === 'status') return showStatus(m.data.status);
+  if (m.data.type === 'attached') { for (const p of m.data.paths) if (!attachments.includes(p)) attachments.push(p); return renderAttachments(); }
   const e = m.data.event; if (!e) return;
   if (e.type === 'approval.requested') return add(approval(e));
   if (e.type === 'editor.action_required') { const b = document.createElement('div'); b.className = 'approval'; b.innerHTML = '<div class="label">Editor action needed</div>' + esc(e.data.message) + '<br><button>Done</button>'; b.querySelector('button').onclick = () => { vscode.postMessage({ type: 'editorDone', approvalId: e.data.approvalId }); b.querySelector('button').disabled = true; }; return add(b); }
