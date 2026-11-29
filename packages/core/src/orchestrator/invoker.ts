@@ -1,0 +1,241 @@
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { EventBus } from "../events/bus.js";
+import { harnessMcpEntry, type McpSpec } from "../mcp/harness-mcp.js";
+import type { Presets } from "../presets/presets.js";
+import { personaFor } from "../personas/personas.js";
+import { resolveRole, type ResolveContext } from "../roles/resolve.js";
+import type { Effort, EnvironmentKind, ModelEntry } from "../roles/types.js";
+import type { CliRunner, McpServerSpec, RunIds, RunOutcome } from "../runners/types.js";
+import { SCHEMAS, validate, type CliName, type SchemaName, type SchemaTypes, type TaskSpec } from "../schemas/index.js";
+import { newId } from "../util/ids.js";
+import type { AccountPool } from "../scheduler/accounts.js";
+import { hermes } from "../personas/personas.js";
+import { systemPromptFor } from "./prompts.js";
+import type { Project } from "./project.js";
+
+export interface InvokeOptions<N extends SchemaName> {
+  role: string;
+  schema: N;
+  prompt: string;
+  cwd: string;
+  ids: RunIds;
+  resolve?: ResolveContext;
+  envKind: EnvironmentKind;
+  task?: TaskSpec;
+  /** Restrict to models on this CLI (engine reviews in the main checkout must run on Claude). */
+  requireCli?: CliName;
+  /** Read-only editor MCP access (reviewers in the main checkout). */
+  readOnlyEditor?: boolean;
+  journal?: string[];
+  dims?: Record<string, string | number | undefined>;
+  signal?: AbortSignal;
+}
+
+export type InvokeResult<T> =
+  | { ok: true; value: T; model: ModelEntry; effort: Effort; outcome: RunOutcome; persona: string }
+  | { ok: false; kind: "infra" | "invalid" | "cancelled" | "unsafe"; error: string; model?: ModelEntry; effort?: Effort; outcome?: RunOutcome; persona?: string };
+
+const READONLY_MCP_PATTERNS = ["get_*", "list_*", "find_*", "read_*", "query_*", "search_*", "describe_*", "inspect_*"];
+
+/**
+ * Turns a role + inputs into one headless CLI run (plus at most one resume
+ * for a missing/invalid result), honouring fallbacks, quota pauses and the
+ * cross-family rule.
+ */
+export class RoleInvoker {
+  constructor(
+    private project: Project,
+    private bus: EventBus,
+    private runners: Record<CliName, CliRunner>,
+    private pool: AccountPool,
+  ) {}
+
+  async invoke<N extends SchemaName>(o: InvokeOptions<N>): Promise<InvokeResult<SchemaTypes[N]>> {
+    const cfg = this.project.layered.config;
+    const resolved = resolveRole(cfg, o.role, o.resolve ?? {});
+    let chain = resolved.chain;
+    if (o.requireCli) chain = chain.filter((m) => m.cli === o.requireCli);
+    if (chain.length === 0) return { ok: false, kind: "invalid", error: `no model for role ${o.role} on ${o.requireCli}` };
+
+    let waitingAnnounced = false;
+    for (;;) {
+      if (o.signal?.aborted) return { ok: false, kind: "cancelled", error: "cancelled" };
+      const model = chain.find((m) => !this.pool.isPaused(m.cli));
+      if (!model) {
+        if (!waitingAnnounced) {
+          waitingAnnounced = true;
+          const fam = chain[0]!.family;
+          this.bus.emit({ type: "task.waiting", ...o.ids, data: { role: o.role, reason: resolved.isReview ? "waiting for review" : "quota paused", family: fam } });
+          if (resolved.isReview && o.ids.task) {
+            this.bus.emit({ type: "studio.message", ...o.ids, data: { persona: "Hermes", text: hermes.waitingReview(o.ids.task, fam), raw: "task.waiting" } });
+          }
+        }
+        try {
+          await this.pool.waitForAny([...new Set(chain.map((m) => m.cli))], o.signal);
+        } catch {
+          return { ok: false, kind: "cancelled", error: "cancelled" };
+        }
+        continue;
+      }
+      const release = await this.pool.acquire(model.cli, o.signal).catch(() => undefined);
+      if (!release) return { ok: false, kind: "cancelled", error: "cancelled" };
+      try {
+        const r = await this.runOnce(o, model, resolved.effort, resolved.tier);
+        if (r === "quota") continue; // pool paused that account; fallback chain applies on the next loop
+        return r;
+      } finally {
+        release();
+      }
+    }
+  }
+
+  private async runOnce<N extends SchemaName>(
+    o: InvokeOptions<N>,
+    model: ModelEntry,
+    effort: Effort,
+    tier: string | undefined,
+  ): Promise<InvokeResult<SchemaTypes[N]> | "quota"> {
+    const p = this.project;
+    const cfg = p.layered.config;
+    const rc = cfg.roles[o.role]!;
+    const persona = personaFor(p.cast, { family: model.family, tier: model.tier, model: model.id }, cfg.personas);
+    let system = systemPromptFor(o.role, p.root, rc.system_prompt);
+    if (persona.promptLine) system += `\n\n${persona.promptLine}`;
+
+    const { servers, allowed, eventsFile } = this.mcpFor(o, rc.commands ?? [], model.cli);
+    const tools = [...(rc.tools ?? [])];
+    if (rc.bash) tools.push("Bash");
+    const disallowed = [...(rc.disallowed_tools ?? [])];
+    if (!rc.bash) disallowed.push("Bash");
+    if (!rc.allow_subagents) disallowed.push("Task", "Agent");
+    const readOnly = !tools.some((t) => ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"].includes(t));
+    const permissionMode =
+      model.cli === "claude"
+        ? rc.permission_mode ?? (readOnly ? "dontAsk" : "acceptEdits")
+        : o.envKind === "main"
+          ? rc.permission_mode
+          : "bypassPermissions"; // agy: only inside disposable environments
+    const timeouts = cfg.timeouts;
+    const dims = {
+      role: o.role,
+      persona: persona.name,
+      persona_scope: persona.scope,
+      tier: model.tier ?? tier,
+      task_kind: o.task?.kind,
+      journal_lines: o.journal?.length,
+      system_prompt_chars: system.length,
+      ...o.dims,
+    };
+    const base = {
+      role: o.role,
+      model,
+      effort,
+      cwd: o.cwd,
+      systemPrompt: system,
+      schema: SCHEMAS[o.schema] as object,
+      tools,
+      allowedTools: [...tools, ...allowed],
+      disallowedTools: disallowed,
+      mcpServers: servers,
+      permissionMode,
+      maxTurns: rc.max_turns,
+      ids: o.ids,
+      dims,
+      wallMs: timeouts.wall_minutes * 60_000,
+      inactivityMs: timeouts.inactivity_minutes * 60_000,
+      graceMs: timeouts.kill_grace_s * 1000,
+      signal: o.signal,
+      env: { HARNESS_RUN: o.ids.run ?? "", HARNESS_TASK: o.ids.task ?? "", HARNESS_ROLE: o.role, ...(p.yaml.vcs === "diversion" ? { DIVERSION_NO_PROMPT: "1" } : {}) },
+    };
+    const runner = this.runners[model.cli];
+    let outcome = await runner.run({ ...base, prompt: o.prompt });
+    this.ingestMcpEvents(eventsFile, o.ids);
+
+    const fail = (kind: "infra" | "invalid" | "cancelled" | "unsafe", error: string) =>
+      ({ ok: false as const, kind, error, model, effort, outcome, persona: persona.name });
+
+    const handleInfra = (): InvokeResult<SchemaTypes[N]> | "quota" | undefined => {
+      if (outcome.status === "quota") {
+        this.pool.pause(model.cli, outcome.retryAfterS, { run: o.ids.run, task: o.ids.task });
+        return "quota";
+      }
+      if (outcome.status === "cancelled") return fail("cancelled", "cancelled");
+      if (outcome.status === "unsafe") return fail("unsafe", outcome.error ?? "unsafe");
+      if (outcome.status === "timeout" || outcome.status === "crashed") return fail("infra", outcome.error ?? outcome.status);
+      return undefined;
+    };
+    const infra = handleInfra();
+    if (infra) return infra;
+
+    let check = outcome.structured !== undefined ? validate(o.schema, outcome.structured) : undefined;
+    if (!check?.ok && outcome.sessionId) {
+      // Resume the session once asking for the structured result.
+      const why = check && !check.ok ? `It failed validation: ${check.errors.join("; ")}.` : "No structured result was returned.";
+      outcome = await runner.run({ ...base, prompt: `${why} Return the final structured result now, matching the schema exactly.`, resumeSessionId: outcome.sessionId });
+      this.ingestMcpEvents(eventsFile, o.ids);
+      const infra2 = handleInfra();
+      if (infra2) return infra2;
+      check = outcome.structured !== undefined ? validate(o.schema, outcome.structured) : undefined;
+    }
+    if (eventsFile) rmSync(eventsFile, { force: true });
+    if (!check) return fail("invalid", outcome.error ?? "no structured result");
+    if (!check.ok) return fail("invalid", `schema: ${check.errors.join("; ")}`);
+    this.pool.succeeded(model.cli);
+    return { ok: true, value: check.value, model, effort, outcome, persona: persona.name };
+  }
+
+  private mcpFor(o: InvokeOptions<SchemaName>, commands: string[], cli: CliName): { servers: Record<string, McpServerSpec>; allowed: string[]; eventsFile?: string } {
+    const p = this.project;
+    const rc = p.layered.config.roles[o.role]!;
+    const servers: Record<string, McpServerSpec> = {};
+    const allowed: string[] = [];
+    let eventsFile: string | undefined;
+    const presets: Presets = {};
+    for (const c of commands) if (p.presets[c]) presets[c] = p.presets[c]!;
+    if (Object.keys(presets).length) {
+      const dir = join(p.stateDir, "mcp-events");
+      mkdirSync(dir, { recursive: true });
+      eventsFile = join(dir, `${newId("mcp", 6)}.jsonl`);
+      const spec: McpSpec = {
+        presets,
+        cwd: o.cwd,
+        builtins: { project: p.yaml.project_file ? join(o.cwd, p.yaml.project_file) : o.cwd },
+        events_file: eventsFile,
+        run: o.ids.run,
+        task: o.ids.task,
+        attempt: o.ids.attempt,
+        role: o.role,
+      };
+      servers.harness = { type: "stdio", command: process.execPath, args: [harnessMcpEntry()], env: { HARNESS_MCP_SPEC: JSON.stringify(spec) } };
+      allowed.push("mcp__harness__run_preset", "mcp__harness__report_progress");
+    }
+    const wanted = (o.task?.mcp_servers ?? []).filter((s) => !rc.mcp_servers || rc.mcp_servers.includes(s));
+    for (const name of wanted) {
+      const spec = p.mcpGroups[name];
+      if (!spec) continue;
+      servers[name] = spec;
+      if (o.readOnlyEditor && cli === "claude") {
+        const patterns = rc.mcp_tools?.length ? rc.mcp_tools : READONLY_MCP_PATTERNS.map((x) => `mcp__${name}__${x}`);
+        allowed.push(...patterns);
+      } else if (rc.mcp_tools?.length) allowed.push(...rc.mcp_tools);
+      else allowed.push(`mcp__${name}`);
+    }
+    return { servers, allowed, eventsFile };
+  }
+
+  private ingestMcpEvents(file: string | undefined, ids: RunIds): void {
+    if (!file || !existsSync(file)) return;
+    const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+    rmSync(file, { force: true });
+    for (const l of lines) {
+      try {
+        const e = JSON.parse(l) as Record<string, unknown>;
+        const type = e.type === "progress" ? "studio.message" : e.type === "preset.ran" ? "preset.ran" : "tool.called";
+        this.bus.emit({ type, actor: `agent:${String(e.role ?? "worker")}`, ...ids, data: { source: "harness-mcp", ...e } });
+      } catch {
+        /* skip malformed */
+      }
+    }
+  }
+}

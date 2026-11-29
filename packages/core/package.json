@@ -1,0 +1,27 @@
+{
+  "name": "@helicon/core",
+  "version": "0.1.0",
+  "description": "Helicon harness core: events, history, CLI runners, roles, VCS adapters, scheduler and orchestrator.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "harness": "dist/cli/main.js",
+    "harness-mcp": "dist/mcp/harness-mcp.js"
+  },
+  "files": ["dist", "defaults"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "yaml": "^2.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}
