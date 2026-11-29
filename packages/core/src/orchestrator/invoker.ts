@@ -174,7 +174,7 @@ export class RoleInvoker {
       }
       if (outcome.status === "cancelled") return fail("cancelled", "cancelled");
       if (outcome.status === "unsafe") return fail("unsafe", outcome.error ?? "unsafe");
-      if (outcome.status === "timeout" || outcome.status === "crashed") return fail("infra", outcome.error ?? outcome.status);
+      if (outcome.status === "timeout" || outcome.status === "crashed" || outcome.status === "error") return fail("infra", outcome.error ?? outcome.status);
       return undefined;
     };
     const infra = handleInfra();

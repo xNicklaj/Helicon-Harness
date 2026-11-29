@@ -157,6 +157,12 @@ export abstract class BaseRunner implements CliRunner {
     } else if (res.code !== 0 && !acc.resultEvent) {
       outcome.status = "crashed";
       outcome.error = res.stderr.trim().slice(-2000) || `exit ${res.code}`;
+    } else if (isError && !acc.sessionId) {
+      // The CLI failed before it had a session (e.g. agy: "failed to start conversation"): infrastructure, nothing to resume.
+      // Not built from `resultText`: it joins finalText and the result text, which are the same string here.
+      const reported = typeof acc.resultEvent?.result === "string" ? acc.resultEvent.result.trim() : "";
+      outcome.status = "error";
+      outcome.error = (reported || res.stderr.trim() || String(acc.resultEvent?.subtype ?? "error")).slice(0, 2000);
     } else {
       outcome.status = "no_result";
       outcome.error = isError ? String(acc.resultEvent?.subtype ?? "error") : "no structured result";

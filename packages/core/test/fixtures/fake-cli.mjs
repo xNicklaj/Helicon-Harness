@@ -3,7 +3,8 @@
 //   FAKE_CLI=claude|agy, FAKE_SCENARIO=<json file>, FAKE_STATE=<dir>, FAKE_LOG=<jsonl file>
 // Scenario: { "<role>": [response, ...] } consumed in order per role ("<role>@<cli>" first if present).
 // Response: { structured, writes: {path: content}, deletes: [path], quota: "text", exit, sleepMs,
-//             noResult, text, usage, modelUsage, cost, apiKeySource, hang }
+//             noResult, text, usage, modelUsage, cost, apiKeySource, hang,
+//             cliError: "<text>" }   cliError: only an error result (no init, no session id), then exit 1
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, openSync, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -34,7 +35,7 @@ const arg = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : un
 const resume = arg("--resume") ?? arg("--conversation");
 const model = arg("--model");
 const keys = [`${role}@${cli}`, role, "default"];
-const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "modelUsage", "cost", "apiKeySource", "hang"];
+const CONTROL = ["structured", "writes", "deletes", "quota", "exit", "sleepMs", "noResult", "text", "usage", "modelUsage", "cost", "apiKeySource", "hang", "cliError"];
 const raw = lock(() => {
   for (const k of keys) {
     const list = scenario[k];
@@ -51,6 +52,13 @@ const resp = Object.keys(raw).some((k) => CONTROL.includes(k)) ? raw : { structu
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ cli, role, model, argv, cwd: process.cwd(), resume, prompt: stdin.slice(0, 4000), env: Object.keys(process.env).filter((k) => /API_KEY|AUTH_TOKEN/.test(k)) }) + "\n");
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+if (resp.cliError) {
+  // agy nests its payload under the event name (see fromAgy in runners/stream.ts); Claude's result is flat.
+  out(cli === "agy"
+    ? { event: "result", result: { status: "ERROR", error: resp.cliError } }
+    : { type: "result", subtype: "error_during_execution", is_error: true, result: resp.cliError });
+  process.exit(1);
+}
 const session = resume ?? `sess-${role}-${Math.random().toString(16).slice(2, 8)}`;
 out({ type: "system", subtype: "init", session_id: session, model, apiKeySource: resp.apiKeySource ?? "none", tools: [] });
 

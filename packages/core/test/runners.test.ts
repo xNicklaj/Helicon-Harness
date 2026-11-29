@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, DEFAULT_AGY_FLAVOR, EventBus, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
-import { fakeClis, tmp } from "./helpers.js";
+import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, createHarness, DEFAULT_AGY_FLAVOR, EventBus, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
+import { fakeClis, makeRepo, tmp } from "./helpers.js";
 
 const model = BUILTIN_DEFAULTS.models[1]!; // sonnet@claude
 
@@ -122,6 +122,38 @@ describe("agy runner", () => {
     const { existsSync, readdirSync } = await import("node:fs");
     const runDir = `${cwd}/.harness/run`;
     expect(!existsSync(runDir) || readdirSync(runDir).length === 0).toBe(true);
+  });
+
+  it("reports error, with the message once, when agy fails before it has a conversation", async () => {
+    const msg = "failed to start conversation: backend returned an empty conversation id";
+    const f = fakeClis({ worker: [{ cliError: msg }] });
+    const gem = BUILTIN_DEFAULTS.models.find((m) => m.id === "gemini-4-hydrogen")!;
+    const out = await new AgyRunner(new EventBus(), { binary: f.agy }).run(req({ model: gem }));
+    expect(out.status).toBe("error");
+    expect(out.sessionId).toBeUndefined();
+    expect(out.error).toBe(msg);
+  });
+
+  it("reports error for a Claude-shaped error result without a session id", async () => {
+    const f = fakeClis({ worker: [{ cliError: "boom" }] });
+    const out = await new ClaudeRunner(new EventBus(), { binary: f.claude }).run(req());
+    expect(out.status).toBe("error");
+    expect(out.sessionId).toBeUndefined();
+    expect(out.error).toBe("boom");
+  });
+
+  it("RoleInvoker returns infra, not invalid, for a CLI error with no session", async () => {
+    const msg = "failed to start conversation: backend returned an empty conversation id";
+    const f = fakeClis({ router: [{ cliError: msg }] });
+    const h = createHarness({ projectRoot: makeRepo({ "README.md": "x\n" }), home: tmp(), stateDir: tmp(), machine: "test", binaries: { claude: f.claude, agy: f.agy } });
+    const r = await h.orchestrator.invoker.invoke({ role: "router", schema: "route", prompt: "hi", cwd: tmp(), envKind: "throwaway", ids: {} });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.kind).toBe("infra");
+      expect(r.error).toBe(msg);
+    }
+    expect(f.calls()).toHaveLength(1); // no session to resume, so no retry inside invoke
+    h.close();
   });
 
   it.runIf(process.platform !== "win32")("can wrap in a pty via script(1)", async () => {
