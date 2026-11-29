@@ -5,6 +5,7 @@ export * from "./history/blobs.js";
 export * from "./history/redact.js";
 export * from "./history/index-db.js";
 export * from "./history/recorder.js";
+export * from "./history/recap.js";
 export * from "./schemas/index.js";
 export * from "./roles/types.js";
 export * from "./roles/defaults.js";
