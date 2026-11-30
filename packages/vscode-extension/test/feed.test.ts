@@ -345,7 +345,8 @@ describe("message bar", () => {
     });
     const status = (state: string, extra: object = {}) => handler({ data: { type: "status", status: { state, text: "x", ...extra } } });
     const type = (text: string) => { const p = get("prompt"); p.value = text; p.handlers.input!(); };
-    return { get, posted, status, type, classes, action: get("action"), prompt: get("prompt") };
+    const send = (data: object) => handler({ data: { type: "mcp", ...data } });
+    return { get, posted, status, type, classes, send, action: get("action"), prompt: get("prompt") };
   };
 
   it("disables Start run until the prompt has text", () => {
@@ -423,6 +424,31 @@ describe("message bar", () => {
     expect([raw.attrs["aria-pressed"], raw.textContent, classes.has("showraw")]).toEqual(["false", "Raw off", false]);
     get("roles").onclick();
     expect(posted).toEqual([{ type: "roles" }]);
+  });
+
+  it("lists MCP servers with the CLIs that have them, and posts what is ticked", () => {
+    const { get, posted, send } = load();
+    const menu = get("mcpmenu"), btn = get("mcpbtn");
+    menu.hidden = true;
+    btn.onclick();
+    expect([menu.hidden, btn.attrs["aria-expanded"], posted]).toEqual([false, "true", [{ type: "mcp" }]]);
+    expect(menu.innerHTML).toContain("Checking servers");
+    const servers = [{ name: "<Trello>", clis: ["claude"] }, { name: "local", clis: ["claude", "agy"] }];
+    send({ selected: ["gone"], servers });
+    expect(btn.textContent).toBe("MCP 1");
+    expect(menu.innerHTML).toContain("&lt;Trello&gt;");
+    expect(menu.innerHTML).toContain('aria-label="Claude only"');
+    expect(menu.innerHTML).toContain('aria-label="Claude and Antigravity"');
+    expect(menu.innerHTML).toMatch(/data-i="2" checked><span class="name">gone<\/span><span class="dim">not found/);
+    menu.innerHTML = "untouched";
+    send({ selected: ["gone"] }); // nothing new: no redraw
+    expect(menu.innerHTML).toBe("untouched");
+    menu.onchange({ target: { dataset: { i: "0" }, checked: true } });
+    menu.onchange({ target: { dataset: { i: "2" }, checked: false } });
+    expect(posted.at(-1)).toEqual({ type: "mcpSelect", selected: ["<Trello>"] });
+    expect(btn.textContent).toBe("MCP 1");
+    btn.onclick();
+    expect([menu.hidden, btn.attrs["aria-expanded"]]).toEqual([true, "false"]);
   });
 
   it("labels icon buttons, wraps the toolbar, and uses theme colors only", () => {

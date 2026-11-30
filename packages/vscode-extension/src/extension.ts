@@ -13,7 +13,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) return;
   try {
-    session = new HarnessSession(folder, ctx.extensionPath);
+    session = new HarnessSession(folder, ctx.extensionPath, ctx.workspaceState);
   } catch (e) {
     void vscode.window.showErrorMessage(`Helicon: ${(e as Error).message}`);
     return;

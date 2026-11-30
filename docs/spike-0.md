@@ -66,7 +66,7 @@ Tick these off and write the results into the report or this file.
 - [ ] Narrowing: in the default headless mode file writes **and shell commands** are **allowed**, also outside the
       working directory (an earlier note here said commands were auto-denied; they are not).
       `--settings '{"permissions":{"deny":["command(*)","write_file(*)"]}}'` blocks both, and `invoker.ts` sends these
-      deny rules for roles without a shell or write tools. Still open: MCP servers from the user's own config,
+      deny rules for roles without a shell or write tools. MCP calls are denied unless allowed. Still open:
       subagents, and limiting a worker's writes to its worktree. `--mode plan` wrote no workspace file. Project-level
       config files were not tested.
 - [x] `--json-schema`; the final `result` event carries `result.structured_output`.
@@ -76,8 +76,9 @@ Tick these off and write the results into the report or this file.
 - [x] Resume: `--conversation <id>`.
 - [x] Effort: base model id plus `--effort`. Only Hydrogen and Neon accept `xhigh`, none accepts `max`; the
       runner clamps. `-p`/`--print` takes the prompt as its value, so the runner sends the prompt on stdin instead.
-- [x] Per-run MCP server: **not available**. There is no flag, `--settings` rejects `mcpServers`, and `agy mcp add`
-      edits the user's config. agy workers have no `run_preset`; acceptance checks still run in the harness.
+- [x] Per-run MCP server: there is no flag, but a workspace plugin works headless
+      (`.agents/plugins/<name>/{plugin.json,mcp_config.json}`). The server is named `<name>_<server>`, and calls are
+      denied unless allowed by `mcp(<server>/*)`, `mcp(<server>/<tool>)` or `mcp(*)`; partial tool globs do not match.
 
 ### Editors
 - [ ] Repeated connect/disconnect of unreal-mcp / unity-mcp across sequential CLI runs.

@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { createHarness, type Harness, type HarnessEvent } from "@helicon/core";
+import { createHarness, queryMcpServers, type AvailableMcpServer, type Harness, type HarnessEvent } from "@helicon/core";
 import { LiveAgents } from "./live.js";
 
 /** One harness per workspace folder, driven in-process (core is a library; the UI only subscribes). */
@@ -14,7 +14,11 @@ export class HarnessSession implements vscode.Disposable {
   readonly onLive = this.liveEmitter.event;
   activeRun?: string;
 
-  constructor(readonly folder: vscode.WorkspaceFolder, extensionPath: string) {
+  constructor(
+    readonly folder: vscode.WorkspaceFolder,
+    extensionPath: string,
+    private memory: vscode.Memento,
+  ) {
     process.env.HELICON_HARNESS_MCP ??= `${extensionPath}/dist/harness-mcp.js`;
     const cfg = vscode.workspace.getConfiguration("helicon");
     this.harness = createHarness({
@@ -43,8 +47,22 @@ export class HarnessSession implements vscode.Disposable {
 
   async start(prompt: string, attachments: string[] = []): Promise<void> {
     if (this.activeRun) throw new Error("a run is already active in this workspace");
-    const s = await this.harness.orchestrator.run({ prompt, attachments });
+    const s = await this.harness.orchestrator.run({ prompt, attachments, mcpServers: this.mcpSelected });
     vscode.window.showInformationMessage(`Helicon run ${s.runId}: ${s.status}${s.error ? ` (${s.error})` : ""}`);
+  }
+
+  /** MCP servers ticked for runs in this workspace. */
+  get mcpSelected(): string[] {
+    return this.memory.get<string[]>("helicon.mcp", []);
+  }
+
+  set mcpSelected(names: string[]) {
+    void this.memory.update("helicon.mcp", names);
+  }
+
+  mcpServers(): Promise<AvailableMcpServer[]> {
+    const claude = vscode.workspace.getConfiguration("helicon").get("claudePath", "claude");
+    return queryMcpServers(this.folder.uri.fsPath, { claude });
   }
 
   cancel(): void {

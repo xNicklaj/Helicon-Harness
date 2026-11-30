@@ -1,3 +1,5 @@
+import { ANTIGRAVITY_ICON, CLAUDE_ICON } from "./icons.js";
+
 /** Webview HTML for the Studio feed. Kept free of `vscode` so tests can execute its script. */
 export function html(showRaw: boolean): string {
   return /* html */ `<!doctype html><html><head><meta charset="utf-8">
@@ -69,8 +71,15 @@ export function html(showRaw: boolean): string {
   #toolbar .grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   #composer .tool { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; font-size: 12px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--vscode-button-border, transparent); border-radius: 6px; }
   #composer .tool:hover { background: var(--vscode-toolbar-hoverBackground); }
-  #composer #roles { height: 24px; padding: 0 10px; border-radius: 12px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-  #composer #roles:hover { background: var(--vscode-button-secondaryHoverBackground); }
+  #composer #roles, #composer #mcpbtn { height: 24px; padding: 0 10px; border-radius: 12px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  #composer #roles:hover, #composer #mcpbtn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+  #mcpmenu { position: absolute; bottom: 100%; left: 12px; box-sizing: border-box; max-width: calc(100% - 24px); max-height: 40vh; overflow-y: auto; padding: 6px; background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
+  #mcpmenu[hidden] { display: none; }
+  #mcpmenu label { display: flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 3px; cursor: pointer; }
+  #mcpmenu label:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #mcpmenu .name { flex: 1; margin-right: 12px; }
+  #mcpmenu .clis { display: flex; gap: 4px; }
+  #mcpmenu p { margin: 3px 4px; font-size: 11px; opacity: .65; }
   #composer #rawbtn[aria-pressed="true"] { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
   /* Two ids: these must outrank the .tool pill style above. */
   #composer #action { width: 28px; height: 28px; min-width: 0; padding: 0; border-radius: 4px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent); }
@@ -111,8 +120,8 @@ export function html(showRaw: boolean): string {
 </style></head><body class="${showRaw ? "showraw" : ""}">
 <div id="status" hidden><span id="status-icon" aria-hidden="true"></span><span id="status-text" role="status"></span><span id="status-time"></span></div>
 <div id="log"></div>
-<div id="composer"><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="1" placeholder="Send any prompt..." aria-label="Request"></textarea>
-<div id="toolbar"><div class="grp"><button id="attach" class="tool" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2h1.5v5.25H14v1.5H8.75V14h-1.5V8.75H2v-1.5h5.25z"/></svg></button><button id="roles" class="tool">Roles</button></div>
+<div id="composer"><div id="mcpmenu" role="group" aria-label="MCP servers for the next run" hidden></div><div id="box"><ul id="attachments" aria-label="Attached files"></ul><textarea id="prompt" rows="1" placeholder="Send any prompt..." aria-label="Request"></textarea>
+<div id="toolbar"><div class="grp"><button id="attach" class="tool" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.25 2h1.5v5.25H14v1.5H8.75V14h-1.5V8.75H2v-1.5h5.25z"/></svg></button><button id="roles" class="tool">Roles</button><button id="mcpbtn" class="tool" aria-expanded="false" aria-controls="mcpmenu" title="MCP servers for the next run">MCP</button></div>
 <div class="grp"><button id="rawbtn" class="tool" aria-pressed="${showRaw}">${showRaw ? "Raw on" : "Raw off"}</button><button id="action" class="tool" data-mode="start" aria-label="Start run" title="Start run" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 5-1 1-3.3-3.3V14H7.3V4.7L4 8 3 7z"/></svg></button></div></div></div></div>
 <dialog id="viewer" aria-label="Image preview"><img id="viewer-img" alt="Attached image"><button class="secondary">Close</button></dialog>
 <script>
@@ -125,6 +134,40 @@ $('rawbtn').onclick = () => {
   $('rawbtn').textContent = on ? 'Raw on' : 'Raw off';
 };
 $('roles').onclick = () => vscode.postMessage({ type: 'roles' });
+const CLIS = { claude: ['Claude', ${JSON.stringify(CLAUDE_ICON)}], agy: ['Antigravity', ${JSON.stringify(ANTIGRAVITY_ICON)}] };
+let mcp = { selected: [], servers: null }, mcpRows = [];
+function renderMcp() {
+  const n = mcp.selected.length;
+  $('mcpbtn').textContent = n ? 'MCP ' + n : 'MCP';
+  const found = mcp.servers || [];
+  // A selected server that is no longer found stays listed, so it can be unticked.
+  mcpRows = found.concat(mcp.selected.filter((s) => !found.some((f) => f.name === s)).map((name) => ({ name, clis: [] })));
+  const rows = mcpRows.map((s, i) => {
+    const only = s.clis.map((c) => CLIS[c][0]).join(' and ') + (s.clis.length === 1 ? ' only' : '');
+    const marks = s.clis.length ? '<span class="clis" role="img" aria-label="' + only + '" title="' + only + '">' + s.clis.map((c) => CLIS[c][1]).join('') + '</span>' : mcp.servers ? '<span class="dim">not found</span>' : '';
+    return '<label><input type="checkbox" data-i="' + i + '"' + (mcp.selected.includes(s.name) ? ' checked' : '') + '><span class="name">' + esc(s.name) + '</span>' + marks + '</label>';
+  }).join('');
+  const note = !mcp.servers ? 'Checking servers…' : mcpRows.length ? 'Ticked servers are open to every role that has tools.' : 'No connected MCP servers found.';
+  $('mcpmenu').innerHTML = rows + '<p>' + note + '</p>';
+}
+function openMcp(open) {
+  $('mcpmenu').hidden = !open;
+  $('mcpbtn').setAttribute('aria-expanded', String(open));
+}
+$('mcpbtn').onclick = () => {
+  const open = $('mcpmenu').hidden;
+  openMcp(open);
+  if (open) { renderMcp(); vscode.postMessage({ type: 'mcp' }); }
+};
+// Ticking leaves the list in place, so keyboard focus stays on the checkbox.
+$('mcpmenu').onchange = (e) => {
+  const name = mcpRows[Number(e.target.dataset.i)].name;
+  mcp.selected = mcp.selected.filter((s) => s !== name).concat(e.target.checked ? [name] : []);
+  $('mcpbtn').textContent = mcp.selected.length ? 'MCP ' + mcp.selected.length : 'MCP';
+  vscode.postMessage({ type: 'mcpSelect', selected: mcp.selected });
+};
+$('composer').onkeydown = (e) => { if (e.key === 'Escape' && !$('mcpmenu').hidden) { openMcp(false); $('mcpbtn').focus(); } };
+document.onclick = (e) => { if (!$('mcpmenu').hidden && !e.target.closest('#mcpmenu, #mcpbtn')) openMcp(false); };
 let attachments = [];
 let running = false, cancelSent = false;
 const UP = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 5-1 1-3.3-3.3V14H7.3V4.7L4 8 3 7z"/></svg>';
@@ -234,6 +277,12 @@ function showStatus(s) {
 syncAction();
 window.addEventListener('message', (m) => {
   if (m.data.type === 'status') return showStatus(m.data.status);
+  if (m.data.type === 'mcp') {
+    const next = { selected: m.data.selected, servers: m.data.servers || mcp.servers };
+    // Redraw only on a real change: replacing the list drops focus and can swallow a click.
+    if (JSON.stringify(next) !== JSON.stringify(mcp)) { mcp = next; renderMcp(); }
+    return;
+  }
   if (m.data.type === 'live') { const follow = atBottom(); m.data.blocks.forEach(showAgent); tick(); if (follow) toBottom(); return; }
   if (m.data.type === 'attached') { for (const f of m.data.files) if (!attachments.some((a) => a.path === f.path)) attachments.push(f); return renderAttachments(); }
   const { event: e, html } = m.data; if (!e || !html) return; // html comes escaped from render.ts

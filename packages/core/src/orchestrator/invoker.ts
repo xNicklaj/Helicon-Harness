@@ -7,6 +7,7 @@ import { personaFor } from "../personas/personas.js";
 import { resolveRole, type ResolveContext } from "../roles/resolve.js";
 import type { Effort, EnvironmentKind, ModelEntry } from "../roles/types.js";
 import type { CliRunner, McpServerSpec, RunIds, RunOutcome } from "../runners/types.js";
+import { agyPluginName } from "../runners/agy.js";
 import { SCHEMAS, validate, type CliName, type SchemaName, type SchemaTypes, type TaskSpec } from "../schemas/index.js";
 import { newId } from "../util/ids.js";
 import type { AccountPool } from "../scheduler/accounts.js";
@@ -42,12 +43,37 @@ export type InvokeResult<T> =
 
 const READONLY_MCP_PATTERNS = ["get_*", "list_*", "find_*", "read_*", "query_*", "search_*", "describe_*", "inspect_*"];
 
+/** A Claude PreToolUse hook that answers every call to a matching tool. */
+function hook(matcher: string, permissionDecision: "allow" | "deny") {
+  const out = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason: "MCP server selection for this run" } };
+  return { matcher, hooks: [{ type: "command", command: `echo '${JSON.stringify(out)}'` }] };
+}
+
+/**
+ * Session settings: the user's MCP servers selected for this run may be called unasked; agy roles also get their deny rules.
+ * `runServers` are the harness and project servers handed to this run, which keep their own allow rules.
+ */
+function runSettings(cli: CliName, role: string, deny: string[], runServers: string[], selected: string[]): Record<string, unknown> | undefined {
+  if (cli === "agy") {
+    const allow = [...runServers.map((n) => `${agyPluginName(role)}_${n}`), ...selected].map((n) => `mcp(${n}/*)`);
+    const permissions = { ...(deny.length ? { deny } : {}), ...(allow.length ? { allow } : {}) };
+    return Object.keys(permissions).length ? { permissions } : undefined;
+  }
+  if (!selected.length) return undefined; // --strict-mcp-config already keeps the user's servers out
+  // Deny the rest outright: the user's own allow rules would otherwise let an unselected server through.
+  const names = (list: string[]) => list.map((n) => n.replace(/[^\w-]/g, "_")).join("|");
+  return { hooks: { PreToolUse: [hook(`^mcp__(${names(selected)})__`, "allow"), hook(`^mcp__(?!(${names([...selected, ...runServers])})__)`, "deny")] } };
+}
+
 /**
  * Turns a role + inputs into one headless CLI run (plus at most one resume
  * for a missing/invalid result), honouring fallbacks, quota pauses and the
  * cross-family rule.
  */
 export class RoleInvoker {
+  /** The user's MCP servers selected for each active run, by run id. */
+  readonly selectedMcp = new Map<string, string[]>();
+
   constructor(
     private project: Project,
     private bus: EventBus,
@@ -112,6 +138,8 @@ export class RoleInvoker {
     if (rc.bash) tools.push("Bash");
     // Skills and slash commands load either way; Claude can only invoke them with this tool. Tool-less roles stay tool-less.
     if (tools.length && !tools.includes("Skill")) tools.push("Skill");
+    // Tool-less roles get no MCP; a project server of the same name keeps its own rules.
+    const selected = tools.length ? (this.selectedMcp.get(o.ids.run ?? "") ?? []).filter((n) => !servers[n]) : [];
     const disallowed = [...(rc.disallowed_tools ?? [])];
     if (!rc.bash) disallowed.push("Bash");
     if (!rc.allow_subagents) disallowed.push("Task", "Agent");
@@ -151,7 +179,8 @@ export class RoleInvoker {
       disallowedTools: disallowed,
       mcpServers: servers,
       permissionMode,
-      settings: model.cli === "agy" && deny.length ? { permissions: { deny } } : undefined,
+      userMcp: selected.length > 0,
+      settings: runSettings(model.cli, o.role, deny, Object.keys(servers), selected),
       maxTurns: rc.max_turns,
       ids: o.ids,
       dims,
@@ -244,6 +273,11 @@ export class RoleInvoker {
     for (const name of wanted) {
       const spec = p.mcpGroups[name];
       if (!spec) continue;
+      // agy's blanket MCP allow cannot be narrowed to some of a server's tools, so a restricted server is left out.
+      if (cli === "agy" && (o.readOnlyEditor || rc.mcp_tools?.length)) {
+        this.bus.emit({ type: "warning", ...o.ids, data: { source: "mcp", message: `${name} not given to ${o.role} on agy: its tools are restricted` } });
+        continue;
+      }
       servers[name] = spec;
       if (o.readOnlyEditor && cli === "claude") {
         const patterns = rc.mcp_tools?.length ? rc.mcp_tools : READONLY_MCP_PATTERNS.map((x) => `mcp__${name}__${x}`);

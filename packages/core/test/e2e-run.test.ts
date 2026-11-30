@@ -17,7 +17,7 @@ describe("end to end (fake CLIs)", () => {
       final_reviewer: [accept],
     });
     const base = git(repo, "rev-parse", "main");
-    const s = await h.orchestrator.run({ prompt: "Add the feature" });
+    const s = await h.orchestrator.run({ prompt: "Add the feature", mcpServers: ["picked"] });
     if (s.status !== "promoted") console.log("DEBUG", s.error, JSON.stringify(events.filter((e) => e.type === "error" || e.type === "warning").map((e) => e.data)).slice(0, 3000));
     expect(s.status).toBe("promoted");
     expect(s.merged.sort()).toEqual(["t1", "t2"]);
@@ -46,7 +46,7 @@ describe("end to end (fake CLIs)", () => {
     expect(gemini.length).toBeGreaterThan(0);
     for (const c of gemini) {
       expect(c.argv).not.toContain("--dangerously-skip-permissions");
-      expect(JSON.parse(c.argv[c.argv.indexOf("--settings") + 1]!)).toEqual({ permissions: { deny: ["command(*)", "write_file(*)"] } });
+      expect(JSON.parse(c.argv[c.argv.indexOf("--settings") + 1]!)).toEqual({ permissions: { deny: ["command(*)", "write_file(*)"], allow: c.role === "reviewer" || c.role === "final_reviewer" ? expect.any(Array) : ["mcp(picked/*)"] } });
     }
     // workers run in worktrees, never in the main checkout
     for (const c of calls.filter((c) => c.role === "worker")) expect(c.cwd).not.toBe(repo);
@@ -57,6 +57,15 @@ describe("end to end (fake CLIs)", () => {
     for (const flag of ["--tools", "--allowedTools"]) expect(w.argv[w.argv.indexOf(flag) + 1]!.split(",")).toContain("Skill");
     const router = calls.find((c) => c.role === "router")!;
     expect(router.argv[router.argv.indexOf("--tools") + 1]).toBe("");
+    // only the selected server is approved; other user servers are denied, this run's own are left to their rules
+    const [allow, block] = JSON.parse(w.argv[w.argv.indexOf("--settings") + 1]!).hooks.PreToolUse;
+    expect("mcp__picked__x").toMatch(new RegExp(allow.matcher));
+    expect("mcp__other__x").not.toMatch(new RegExp(allow.matcher));
+    expect("mcp__other__x").toMatch(new RegExp(block.matcher));
+    for (const own of ["mcp__picked__x", "mcp__harness__run_preset"]) expect(own).not.toMatch(new RegExp(block.matcher));
+    expect(w.argv).not.toContain("--strict-mcp-config");
+    expect(router.argv).not.toContain("--settings");
+    expect(router.argv).toContain("--strict-mcp-config");
     const mcp = JSON.parse(w.argv[w.argv.indexOf("--mcp-config") + 1]!);
     expect(Object.keys(mcp.mcpServers)).toEqual(["harness"]);
 
@@ -95,9 +104,10 @@ describe("end to end (fake CLIs)", () => {
     expect((await h.orchestrator.run({ prompt: "Add the feature" })).status).toBe("promoted");
     const argv = (role: string) => f.calls().find((c) => c.role === role)!.argv;
     expect(argv("plan_reviewer")).toContain("--dangerously-skip-permissions");
-    expect(argv("plan_reviewer")).not.toContain("--settings");
+    const settings = (role: string) => JSON.parse(argv(role)[argv(role).indexOf("--settings") + 1]!);
+    expect(argv("plan_reviewer")).not.toContain("--settings"); // nothing to deny, and no MCP server selected
     expect(argv("worker")).not.toContain("--dangerously-skip-permissions");
-    expect(JSON.parse(argv("worker")[argv("worker").indexOf("--settings") + 1]!)).toEqual({ permissions: { deny: ["command(*)"] } });
+    expect(settings("worker")).toEqual({ permissions: { deny: ["command(*)"], allow: ["mcp(helicon-worker_harness/*)"] } });
     h.close();
   });
 

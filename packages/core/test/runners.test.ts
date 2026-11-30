@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AgyRunner, BUILTIN_DEFAULTS, ClaudeRunner, createHarness, DEFAULT_AGY_FLAVOR, EventBus, HistoryRecorder, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
+import { agyMcpServers, AgyRunner, parseClaudeMcpList, queryMcpServers, BUILTIN_DEFAULTS, ClaudeRunner, createHarness, DEFAULT_AGY_FLAVOR, EventBus, HistoryRecorder, StreamAccumulator, stripApiKeys, workerResultSchema, type HarnessEvent, type RunRequest } from "../src/index.js";
 import { fakeClis, makeRepo, tmp } from "./helpers.js";
 
 const model = BUILTIN_DEFAULTS.models[1]!; // sonnet@claude
@@ -34,6 +34,8 @@ describe("claude runner", () => {
     expect(call.argv[call.argv.indexOf("--disallowedTools") + 1]).toBe("Bash");
     expect(JSON.parse(call.argv[call.argv.indexOf("--json-schema") + 1]!)).toEqual(workerResultSchema);
     expect(call.prompt).toContain("do it");
+    // the user's own MCP servers load only when the run selected some
+    expect(new ClaudeRunner(bus, { binary: f.claude }).buildArgs(req({ userMcp: true }))).not.toContain("--strict-mcp-config");
     // two distinct messages counted once each
     const turns = events.filter((e) => e.type === "usage.turn");
     expect(turns).toHaveLength(2);
@@ -103,12 +105,29 @@ describe("claude runner", () => {
   });
 });
 
+describe("user MCP servers", () => {
+  it("lists the connected Claude servers and agy's enabled ones", async () => {
+    const list = "Checking MCP server health\u2026\n\nclaude.ai Trello: https://x/v1 - \u2714 Connected\nplugin:design:slack: https://y (HTTP) - ! Needs authentication\nplugin:design:gmail:  (HTTP) - - Not configured\nlocal tool: C:\\a b\\t.exe mcp - \u2714 Connected\n";
+    expect(parseClaudeMcpList(list)).toEqual(["claude.ai Trello", "local tool"]);
+    const home = tmp();
+    const root = `${home}/.gemini/config`;
+    mkdirSync(`${root}/plugins/on`, { recursive: true });
+    mkdirSync(`${root}/plugins/off`, { recursive: true });
+    writeFileSync(`${root}/mcp_config.json`, JSON.stringify({ mcpServers: { a: {}, b: { disabled: true } } }));
+    writeFileSync(`${root}/plugins/on/mcp_config.json`, JSON.stringify({ mcpServers: { c: {} } }));
+    writeFileSync(`${root}/plugins/off/mcp_config.json`, JSON.stringify({ mcpServers: { d: {} } }));
+    writeFileSync(`${root}/config.json`, JSON.stringify({ plugins: { off: { enabled: false } } }));
+    expect(agyMcpServers(home)).toEqual(["a", "on_c"]);
+    expect(await queryMcpServers(home, { claude: "no-such-binary" }, home)).toEqual([{ name: "a", clis: ["agy"] }, { name: "on_c", clis: ["agy"] }]);
+  });
+});
+
 describe("agy runner", () => {
   it("injects the system prompt without touching project files and passes effort as a flag", async () => {
     const f = fakeClis({ worker: [{ structured: done }] });
     const gem = BUILTIN_DEFAULTS.models.find((m) => m.id === "gemini-4-hydrogen")!;
     const cwd = tmp();
-    const out = await new AgyRunner(new EventBus(), { binary: f.agy }, { ...DEFAULT_AGY_FLAVOR, mcpConfigFlag: "--mcp-config" }).run(
+    const out = await new AgyRunner(new EventBus(), { binary: f.agy }).run(
       req({ model: gem, effort: "xhigh", cwd, permissionMode: "bypassPermissions", mcpServers: { harness: { command: "node" } }, env: { HARNESS_ROLE: "worker" } }),
     );
     expect(out.status).toBe("ok");
@@ -120,9 +139,23 @@ describe("agy runner", () => {
     expect(call.prompt).toContain("<harness_instructions>\nsys");
     expect(call.argv).toContain("--dangerously-skip-permissions");
     // generated per-run files are deleted on exit
-    const { existsSync, readdirSync } = await import("node:fs");
+    const { readdirSync } = await import("node:fs");
     const runDir = `${cwd}/.harness/run`;
     expect(!existsSync(runDir) || readdirSync(runDir).length === 0).toBe(true);
+    expect(existsSync(`${cwd}/.agents`)).toBe(false);
+  });
+
+  it("hands MCP servers to agy as a workspace plugin and removes only what it created", () => {
+    const cwd = tmp();
+    mkdirSync(`${cwd}/.agents/skills`, { recursive: true });
+    const gem = BUILTIN_DEFAULTS.models.find((m) => m.id === "gemini-4-hydrogen")!;
+    const runner = new AgyRunner(new EventBus(), { binary: "agy" });
+    const inv = runner["build"](req({ model: gem, cwd, mcpServers: { harness: { command: "node" } } }));
+    const plugin = `${cwd}/.agents/plugins/helicon-worker`;
+    expect(JSON.parse(readFileSync(`${plugin}/mcp_config.json`, "utf8"))).toEqual({ mcpServers: { harness: { command: "node" } } });
+    inv.cleanup!();
+    expect(existsSync(`${cwd}/.agents/plugins`)).toBe(false);
+    expect(existsSync(`${cwd}/.agents/skills`)).toBe(true);
   });
 
   it("reports error, with the message once, when agy fails before it has a conversation", async () => {

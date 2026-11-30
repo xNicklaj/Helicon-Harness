@@ -45,6 +45,12 @@ export class FeedPanel implements vscode.Disposable {
     this.panel.webview.onDidReceiveMessage((m) => this.onMessage(m));
     for (const e of this.session.events) this.post(e);
     this.postStatus();
+    this.postMcp();
+  }
+
+  /** Without `servers` this only sets the badge; the webview keeps any list it has. */
+  private postMcp(servers?: unknown): void {
+    void this.panel?.webview.postMessage({ type: "mcp", selected: this.session.mcpSelected, servers });
   }
 
   private postStatus(): void {
@@ -124,6 +130,12 @@ export class FeedPanel implements vscode.Disposable {
       }
       case "cancel":
         this.session.cancel();
+        break;
+      case "mcp":
+        this.postMcp(await this.session.mcpServers().catch(() => []));
+        break;
+      case "mcpSelect":
+        if (Array.isArray(m.selected)) this.session.mcpSelected = m.selected.filter((s): s is string => typeof s === "string");
         break;
       case "roles":
         void vscode.commands.executeCommand("helicon.roles");

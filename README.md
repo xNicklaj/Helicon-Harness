@@ -69,7 +69,7 @@ Other commands: `harness history verify|tail|stats|export [--csv]|compact`, `har
 .harness/
   project.yaml       vcs, engine, project_file, personas, editor hooks, watcher_ignore, conflicts
   commands.yaml      named presets (the only way agents run commands; no shell)
-  mcp-groups.yaml    MCP servers tasks may request (unreal-mcp, unity-mcp, …)
+  mcp-groups.yaml    project MCP servers tasks may request (unreal-mcp, unity-mcp, …); your own are ticked per run in Studio
   roles/*.yaml       project override layer (a full fragment, or one role per file: `name: reviewer`)
   prompts/*.md       optional system-prompt overrides (`system_prompt: prompts/reviewer.md`)
   studio/*.yaml      optional character-sheet overrides

@@ -28,6 +28,8 @@ export interface RunRequest {
   allowedTools: string[];
   disallowedTools: string[];
   mcpServers: Record<string, McpServerSpec>;
+  /** Load the user's own MCP servers too; which of them may be called is set in `settings`. */
+  userMcp?: boolean;
   permissionMode?: string;
   maxTurns?: number;
   resumeSessionId?: string;

@@ -15,7 +15,7 @@ export const DEFAULT_CLAUDE_FLAVOR: ClaudeFlavor = { maxTurnsFlag: true, extraAr
 /**
  * Claude Code runner: everything goes through flags, so no per-run files are
  * needed (system prompt via --append-system-prompt, settings via --settings,
- * MCP via --mcp-config JSON + --strict-mcp-config).
+ * MCP via --mcp-config JSON + --strict-mcp-config unless the run selected user servers).
  */
 export class ClaudeRunner extends BaseRunner {
   readonly cli = "claude" as const;
@@ -31,7 +31,8 @@ export class ClaudeRunner extends BaseRunner {
     a.push("--tools", req.tools.join(","));
     if (req.allowedTools.length) a.push("--allowedTools", req.allowedTools.join(","));
     if (req.disallowedTools.length) a.push("--disallowedTools", req.disallowedTools.join(","));
-    a.push("--mcp-config", JSON.stringify({ mcpServers: req.mcpServers }), "--strict-mcp-config");
+    a.push("--mcp-config", JSON.stringify({ mcpServers: req.mcpServers }));
+    if (!req.userMcp) a.push("--strict-mcp-config");
     if (req.permissionMode) a.push("--permission-mode", req.permissionMode);
     a.push("--json-schema", JSON.stringify(req.schema));
     if (req.maxTurns && this.flavor.maxTurnsFlag) a.push("--max-turns", String(req.maxTurns));

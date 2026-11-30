@@ -14,7 +14,7 @@ import {
   type WorkEnv,
 } from "./adapter.js";
 
-export const GENERATED_EXCLUDES = [".harness/run/", ".harness/worktrees/"];
+export const GENERATED_EXCLUDES = [".harness/run/", ".harness/worktrees/", ".agents/plugins/helicon-*/"];
 
 export class VcsError extends Error {}
 

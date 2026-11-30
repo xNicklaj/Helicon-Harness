@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BaseRunner, type BuiltInvocation, type RunnerOptions } from "./base.js";
 import type { RunRequest } from "./types.js";
@@ -17,8 +17,6 @@ export interface AgyFlavor {
   systemPrompt: { strategy: "prompt_prefix" } | { strategy: "rules_file"; flag: string };
   /** How the result schema is passed; undefined = describe it in the prompt only. */
   schema?: { flag: string; as: "json" | "file" };
-  /** Flag for a per-run MCP config file, if agy has one; else harness-mcp is unavailable on agy. */
-  mcpConfigFlag?: string;
   resumeFlag: string;
   /** Used only for roles granted a shell, inside disposable environments (throwaway/worktree). */
   skipPermissionsFlag: string;
@@ -42,7 +40,6 @@ export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
   modelFlag: "--model",
   systemPrompt: { strategy: "prompt_prefix" },
   schema: { flag: "--json-schema", as: "json" },
-  mcpConfigFlag: undefined,
   resumeFlag: "--conversation",
   skipPermissionsFlag: "--dangerously-skip-permissions",
   settingsFlag: "--settings",
@@ -56,6 +53,9 @@ export const DEFAULT_AGY_FLAVOR: AgyFlavor = {
 export function shellQuote(s: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
+
+/** Workspace plugin that carries a run's MCP servers; agy names each `<plugin>_<server>` in permission rules. */
+export const agyPluginName = (role: string) => `helicon-${role}`;
 
 export class AgyRunner extends BaseRunner {
   readonly cli = "agy" as const;
@@ -106,11 +106,17 @@ export class AgyRunner extends BaseRunner {
     } else {
       prompt += `\n\nReturn your final answer as JSON matching this schema:\n${JSON.stringify(req.schema)}`;
     }
-    if (f.mcpConfigFlag && Object.keys(req.mcpServers).length) {
-      ensureDir();
-      const p = join(runDir, "mcp.json");
-      writeFileSync(p, JSON.stringify({ mcpServers: req.mcpServers }));
-      a.push(f.mcpConfigFlag, p);
+    // agy has no per-run MCP flag; it loads servers from plugins in the workspace (excluded from git, deleted on exit).
+    let pluginDir: string | undefined;
+    let newParents: string[] = [];
+    if (Object.keys(req.mcpServers).length) {
+      const agents = join(req.cwd, ".agents");
+      newParents = [join(agents, "plugins"), agents].filter((d) => !existsSync(d));
+      const name = agyPluginName(req.role);
+      pluginDir = join(agents, "plugins", name);
+      mkdirSync(pluginDir, { recursive: true });
+      writeFileSync(join(pluginDir, "plugin.json"), JSON.stringify({ name }));
+      writeFileSync(join(pluginDir, "mcp_config.json"), JSON.stringify({ mcpServers: req.mcpServers }));
     }
     if (req.permissionMode === "bypassPermissions") a.push(f.skipPermissionsFlag);
     if (req.settings) a.push(f.settingsFlag, JSON.stringify(req.settings));
@@ -120,6 +126,8 @@ export class AgyRunner extends BaseRunner {
 
     const cleanup = () => {
       if (wroteFiles) rmSync(runDir, { recursive: true, force: true });
+      if (pluginDir) rmSync(pluginDir, { recursive: true, force: true });
+      for (const d of newParents) rmdirSync(d); // throws, and so keeps the folder, if something else is in it
     };
     const viaArg = f.pty === "script" || f.promptVia === "arg";
     if (viaArg) a.push(`${f.printFlag}=${prompt}`);

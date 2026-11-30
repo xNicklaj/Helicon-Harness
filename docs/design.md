@@ -567,7 +567,9 @@ Per-role restrictions are enforced in **layers**, never by trusting the model:
 ## 7. Skills, MCP & Editors
 
 - **Skills and MCP servers are loaded by the official CLIs natively.** No custom skill loader or MCP client needed. The installed Unreal/Unity skills work exactly as they do in Claude Code / Antigravity.
-- The harness only **narrows** what each run sees (Claude: generated `--mcp-config` + `--strict-mcp-config` + allowlisted tools; Antigravity: project-level config in the run's workspace).
+- The harness only **narrows** what each run sees. Project servers: Claude gets a generated `--mcp-config` + allowlisted tools; Antigravity gets a temporary workspace plugin (`.agents/plugins/helicon-<role>/`), and a server restricted to some of its tools is left out.
+- Your own MCP servers are off unless selected for the run (Studio's **MCP** menu; `mcpServers` on the run request). Every role that has tools may then call all tools on them. Claude: `--strict-mcp-config` is dropped and hooks allow the selected servers and deny the rest. Antigravity: one `mcp(<server>/*)` allow rule each. A server reaches only the CLI that has it configured.
+- Claude roles that have tools also get the `Skill` tool.
 - Your own skills live in `.agents/skills/` (read by Antigravity; symlink into `.claude/skills/` for Claude Code).
 - **Editor MCP contention:** each CLI process opens its own connection to unreal-mcp / Unity tooling. The **engine lock** guarantees only one such process at a time per editor, and clean process-group kills avoid orphaned bridges. Verify how each editor MCP handles repeated connect/disconnect (spike).
 - Running CLIs with **project root as working directory** (Unity's CLI picks its target Editor from the current directory).

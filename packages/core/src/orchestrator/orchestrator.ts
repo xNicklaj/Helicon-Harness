@@ -22,6 +22,8 @@ import { hermes } from "../personas/personas.js";
 export interface RunRequestInput {
   prompt: string;
   attachments?: string[];
+  /** The user's own MCP servers, by name, that roles with tools may use in this run (default none). */
+  mcpServers?: string[];
   /** Per-run override layer (not saved). */
   override?: unknown;
 }
@@ -109,7 +111,7 @@ export class Orchestrator {
       ...extra,
     });
 
-    this.bus.emit({ type: "run.started", actor: "user", run: runId, data: { prompt: input.prompt, attachments: input.attachments ?? [], override: input.override, provenance: p.layered.provenance } });
+    this.bus.emit({ type: "run.started", actor: "user", run: runId, data: { prompt: input.prompt, attachments: input.attachments ?? [], mcp_servers: input.mcpServers ?? [], override: input.override, provenance: p.layered.provenance } });
     let run;
     try {
       run = await p.vcs.createRun(runId, { snapshotDirty: p.layered.config.dirty_tree === "snapshot" });
@@ -142,6 +144,7 @@ export class Orchestrator {
       journals: this.journals,
     };
     this.contexts.set(runId, ctx);
+    this.invoker.selectedMcp.set(runId, input.mcpServers ?? []);
     this.bus.emit({ type: "vcs.action", run: runId, data: { action: "run.base", base: run.base, target: run.targetBranch, target_sha: run.targetSha, integration: run.integrationRef } });
 
     try {
@@ -195,6 +198,7 @@ export class Orchestrator {
       unsub();
       this.controllers.delete(runId);
       this.contexts.delete(runId);
+      this.invoker.selectedMcp.delete(runId);
     }
   }
 
