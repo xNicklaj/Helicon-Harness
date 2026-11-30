@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, rmSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
+import { execSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { EventBus, GitAdapter } from "../src/index.js";
 import { git, makeRepo } from "./helpers.js";
@@ -100,6 +101,64 @@ describe("gc of stale worktree folders", () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+});
+
+describe("shelves", () => {
+  async function setup() {
+    const repo = makeRepo({ "text.txt": "a\nb\n", "del.txt": "gone\n", "other.txt": "o\n" });
+    git(repo, "config", "core.autocrlf", "true");
+    const g = new GitAdapter(repo);
+    const run = await g.createRun("run_s");
+    const env = { dir: repo, base: run.base, kind: "main" as const };
+    await g.checkpoint(run, "t", env);
+    return { repo, g, run, env };
+  }
+  const blob = (repo: string, sha: string, f: string) => git(repo, "rev-parse", `${sha}:${f}`);
+
+  it("shelves CRLF, binary and deleted files byte for byte; command writes them back", async () => {
+    const { repo, g, run, env } = await setup();
+    const text = Buffer.from("x\r\ny\r\n");
+    const bin = Buffer.from([0, 1, 2, 0xff, 0x0d, 0x0a, 0x00]);
+    writeFileSync(join(repo, "text.txt"), text);
+    writeFileSync(join(repo, "bin.bin"), bin);
+    rmSync(join(repo, "del.txt"));
+    const files = ["text.txt", "bin.bin", "del.txt"];
+    const s = await g.shelve(run, "t", env, files);
+    expect(s.ref).toBe("refs/harness/shelves/run_s/t-1");
+    expect((await g.shelve(run, "t", env, files)).ref).toBe("refs/harness/shelves/run_s/t-2");
+    expect(git(repo, "rev-parse", `${s.sha}^`)).toBe(git(repo, "rev-parse", "refs/harness/checkpoints/run_s/t"));
+    for (const f of ["text.txt", "bin.bin"]) expect(blob(repo, s.sha, f)).toBe(git(repo, "hash-object", "--no-filters", f));
+    expect(git(repo, "ls-tree", "-r", "--name-only", s.sha).split("\n")).not.toContain("del.txt");
+
+    await g.restore(run, "t", env);
+    expect(existsSync(join(repo, "bin.bin"))).toBe(false);
+    const shell = process.platform === "win32" ? "powershell.exe" : "/bin/sh";
+    execSync(s.command, { cwd: repo, shell });
+    expect(readFileSync(join(repo, "text.txt")).equals(text)).toBe(true);
+    expect(readFileSync(join(repo, "bin.bin")).equals(bin)).toBe(true);
+  });
+
+  it("revertFiles touches only listed paths", async () => {
+    const { repo, g, run, env } = await setup();
+    writeFileSync(join(repo, "text.txt"), "changed\n");
+    writeFileSync(join(repo, "new.txt"), "new\n");
+    writeFileSync(join(repo, "other.txt"), "keep me\n");
+    await g.revertFiles(run, "t", env, ["text.txt", "new.txt"]);
+    expect(readFileSync(join(repo, "text.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("a\nb\n");
+    expect(existsSync(join(repo, "new.txt"))).toBe(false);
+    expect(readFileSync(join(repo, "other.txt"), "utf8")).toBe("keep me\n");
+  });
+
+  it("gc(0) keeps shelves, deletes checkpoints and candidates", async () => {
+    const { repo, g, run, env } = await setup();
+    writeFileSync(join(repo, "text.txt"), "z\n");
+    const s = await g.shelve(run, "t", env, ["text.txt"]);
+    git(repo, "update-ref", "refs/harness/candidates/run_s/t-1", s.sha);
+    await new Promise((r) => setTimeout(r, 1100));
+    await g.gc(0);
+    expect(git(repo, "for-each-ref", "--format=%(refname)", "refs/harness/checkpoints", "refs/harness/candidates")).toBe("");
+    expect(git(repo, "for-each-ref", "--format=%(refname)", "refs/harness/shelves")).toBe(s.ref);
   });
 });
 

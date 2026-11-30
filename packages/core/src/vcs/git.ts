@@ -187,6 +187,77 @@ export class GitAdapter implements VcsAdapter {
     this.log("checkpoint.restored", { run: run.runId, task: taskId, sha: cp, removed: added.length });
   }
 
+  /**
+   * Saves the working-tree bytes of `files` (paths relative to env.dir) as a commit on a shelf ref.
+   * Parent = checkpoint; tree = checkpoint tree with those files replaced. Blobs bypass every filter.
+   */
+  async shelve(run: RunRecord, taskId: string, env: WorkEnv, files: string[]): Promise<{ ref: string; sha: string; command: string }> {
+    const cp = await this.out(["rev-parse", this.checkpointRef(run, taskId)]);
+    const gitDir = resolve(env.dir, await this.out(["rev-parse", "--git-dir"], { cwd: env.dir }));
+    const idx = join(gitDir, `harness-shelf-${randomBytes(4).toString("hex")}`);
+    const o = { cwd: env.dir, env: { GIT_INDEX_FILE: idx } };
+    const cpModes = await this.cpModes(cp, files, env.dir);
+    try {
+      await this.git(["read-tree", cp], o);
+      for (const f of files) {
+        const p = join(env.dir, f);
+        if (!existsSync(p)) {
+          await this.git(["update-index", "--force-remove", "--", f], o);
+          continue;
+        }
+        const blob = await this.out(["hash-object", "-w", "--no-filters", "--", f], { cwd: env.dir });
+        // Windows files carry no exec bit: keep the checkpoint's mode there.
+        const exec = process.platform === "win32" ? cpModes.get(f) === "100755" : (lstatSync(p).mode & 0o111) !== 0;
+        await this.git(["update-index", "--add", "--cacheinfo", `${exec ? "100755" : "100644"},${blob},${f}`], o);
+      }
+      const tree = await this.out(["write-tree"], o);
+      const sha = await this.commitTree(tree, [cp], `harness shelf ${run.runId}/${taskId}`);
+      const prefix = `refs/harness/shelves/${refSafe(run.runId)}/${refSafe(taskId)}`;
+      let n = 1;
+      while (await this.refExists(`${prefix}-${n}`)) n++;
+      const ref = `${prefix}-${n}`;
+      await this.git(["update-ref", ref, sha, ""]);
+      const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+      const present = new Set((await this.out(["ls-tree", "-r", "--name-only", "-z", sha, "--", ...files], { cwd: env.dir })).split("\0"));
+      const kept = files.filter((f) => present.has(f));
+      // Empty-tree attr source + autocrlf off: no .gitattributes eol/filter conversion on write.
+      const empty = (await this.git(["hash-object", "-t", "tree", "-w", "--stdin"], { input: "" })).stdout.trim(); // must exist as an object
+      const command = `git -c core.autocrlf=false --attr-source=${empty} restore --source=${sha} --worktree -- ${kept.map(q).join(" ")}`;
+      this.log("shelf.created", { run: run.runId, task: taskId, ref, sha, files: files.length });
+      return { ref, sha, command };
+    } finally {
+      if (existsSync(idx)) unlinkSync(idx);
+    }
+  }
+
+  private async cpModes(cp: string, files: string[], cwd: string): Promise<Map<string, string>> {
+    const m = new Map<string, string>();
+    if (!files.length) return m;
+    for (const l of (await this.out(["ls-tree", "-r", "-z", cp, "--", ...files], { cwd })).split("\0").filter(Boolean)) {
+      m.set(l.slice(l.indexOf("\t") + 1), l.slice(0, 6));
+    }
+    return m;
+  }
+
+  /** Sets just `files` back to the checkpoint; paths the checkpoint lacks are deleted. */
+  async revertFiles(run: RunRecord, taskId: string, env: WorkEnv, files: string[]): Promise<void> {
+    if (!files.length) return;
+    const cp = await this.out(["rev-parse", this.checkpointRef(run, taskId)]);
+    const inCp = await this.cpModes(cp, files, env.dir);
+    for (const f of files) if (!inCp.has(f)) rmSync(join(env.dir, f), { force: true });
+    const have = files.filter((f) => inCp.has(f));
+    if (!have.length) return;
+    const gitDir = resolve(env.dir, await this.out(["rev-parse", "--git-dir"], { cwd: env.dir }));
+    const idx = join(gitDir, `harness-revert-${randomBytes(4).toString("hex")}`);
+    const o = { cwd: env.dir, env: { GIT_INDEX_FILE: idx } };
+    try {
+      await this.git(["read-tree", cp], o);
+      await this.git(["checkout-index", "-f", "--", ...have], o);
+    } finally {
+      if (existsSync(idx)) unlinkSync(idx);
+    }
+  }
+
   async dropCheckpoint(run: RunRecord, taskId: string): Promise<void> {
     await this.git(["update-ref", "-d", this.checkpointRef(run, taskId)], { check: false });
   }
@@ -435,6 +506,7 @@ export class GitAdapter implements VcsAdapter {
     let n = 0;
     for (const line of list.split("\n").filter(Boolean)) {
       const [ref, ts] = line.split(" ");
+      if (ref!.startsWith("refs/harness/shelves/")) continue;
       if (Number(ts) < cutoff) {
         await this.git(["update-ref", "-d", ref!], { check: false });
         n++;
