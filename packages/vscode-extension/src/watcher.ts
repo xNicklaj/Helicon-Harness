@@ -52,9 +52,9 @@ export class MainCheckoutWatcher implements vscode.Disposable {
     if (!this.owner) return;
     const r = this.rel(doc);
     if (!r) return;
-    // Pause before the snapshot; the core asks keep / abort.
+    // Pause before the snapshot; the core asks keep, shelve or abort.
     this.session.harness.orchestrator.reportUserEdit(this.owner.run, this.owner.task, [r]);
-    void vscode.window.showWarningMessage(`You saved ${r} while ${this.owner.task} holds the main checkout. The harness will ask whether to keep it as part of the task.`);
+    void vscode.window.showWarningMessage(`You saved ${r} while ${this.owner.task} holds the main checkout. The harness will ask you to keep, shelve or abort these edits.`);
   }
 
   private onOpen(doc: vscode.TextDocument): void {

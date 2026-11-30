@@ -60,11 +60,14 @@ export function formatEvent(e: HarnessEvent, verbose = false): string | undefine
     case "quota.resumed":
       return `${d.account} account resumed`;
     case "studio.message":
-      return d.raw === "quota.paused" || d.raw === "quota.resumed" ? undefined : c.dim(`${d.persona}: ${d.text ?? d.message}`);
+      return d.raw === "quota.paused" || d.raw === "quota.resumed" || d.raw === "user.edits_shelved" ? undefined : c.dim(`${d.persona}: ${d.text ?? d.message}`); // shelve has its own line
     case "lock.acquired":
       return verbose ? c.dim(`${t}main checkout locked`) : undefined;
     case "editor.action_required":
       return c.bold(c.yellow(`Editor action needed: ${d.message}`));
+    case "user.edits_shelved":
+      return c.yellow(`${t}your edits to ${d.files?.length ?? 0} file(s) are shelved on ${d.ref}; get them back with: ${d.command}`) +
+        (d.whole_files?.length ? "\n" + c.yellow(`  ${d.whole_files.join(", ")} saved whole, including changes the agent made`) : "");
     case "run.promoted":
       return c.green(`Promoted: ${d.target} → ${String(d.sha).slice(0, 10)}${d.rebased ? " (rebased onto moved branch)" : ""}`);
     case "run.rolled_back":

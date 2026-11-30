@@ -122,6 +122,20 @@ describe("feed result approval", () => {
   });
 });
 
+describe("user edits", () => {
+  it("offers keep, shelve and abort as three buttons", () => {
+    const o = approval({ kind: "user_edit", message: "You changed a.ts", choices: ["keep", "shelve", "abort"] });
+    expect([...o.matchAll(/data-choice="([^"]+)"/g)].map((m) => m[1])).toEqual(["keep", "shelve", "abort"]);
+  });
+
+  it("shows the shelf ref, the restore command and the whole-file note", () => {
+    const o = out("user.edits_shelved", { ref: "refs/harness/shelves/r1/t1-1", command: "git checkout refs/harness/shelves/r1/t1-1 -- a.ts", files: ["a.ts", "b.ts"], whole_files: ["a.ts"], reason: "shelve" });
+    expect(o).toContain("<code>refs/harness/shelves/r1/t1-1</code>");
+    expect(o).toContain("<code>git checkout refs/harness/shelves/r1/t1-1 -- a.ts</code>");
+    expect(o).toContain("a.ts saved whole, including changes the agent made.");
+  });
+});
+
 describe("live agent blocks", () => {
   const live = (data: object) => ({ ...event("agent.live", { agent: "a", ...data }), ts: "2026-01-01T00:00:00.000Z" });
 

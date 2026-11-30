@@ -145,7 +145,12 @@ function body(e: HarnessEvent): string | undefined {
     case "escalation":
       return text(`${e.task}: ${d.from.tier} → ${d.to.family}/${d.to.tier} (${d.reason})`);
     case "studio.message":
-      return text(d.text || d.message);
+      return d.raw === "user.edits_shelved" ? undefined : text(d.text || d.message); // the shelve body says the same
+    case "user.edits_shelved":
+      return (
+        `<p>Your edits to ${esc(d.files?.length ?? 0)} file(s) are shelved on <code>${esc(d.ref)}</code>. To get them back, run <code>${esc(d.command)}</code></p>` +
+        (d.whole_files?.length ? `<p>${esc(d.whole_files.join(", "))} saved whole, including changes the agent made.</p>` : "")
+      );
     case "run.promoted":
       return text(`Promoted ${d.target} → ${String(d.sha).slice(0, 10)}`);
     case "run.finished":
