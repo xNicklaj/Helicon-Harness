@@ -266,6 +266,21 @@ describe("run recap card", () => {
   });
 });
 
+describe("message bar look", () => {
+  const page = html(false);
+
+  it("draws the action button as a filled square that only reacts to the pointer when enabled", () => {
+    expect(page).toMatch(/#composer #action \{[^}]*background: var\(--vscode-button-background\);[^}]*border: 1px solid var\(--vscode-button-border/);
+    expect(page).toContain('#composer #action[data-mode="start"]:hover:not(:disabled)');
+  });
+
+  it("uses inline SVG icons and gives the preview button a tooltip", () => {
+    expect(page).not.toContain("📄");
+    expect(page).not.toContain(">×<");
+    expect(page).toContain(`title="Preview ' + esc(a.name)`);
+  });
+});
+
 describe("webview script", () => {
   it("collapses a finished agent once and scrolls only a reader at the bottom", () => {
     const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
@@ -374,6 +389,17 @@ describe("message bar", () => {
     expect([action.dataset.mode, action.disabled]).toEqual(["start", false]);
     status("working");
     expect(action.disabled).toBe(false);
+  });
+
+  it("redraws the button icon only when its mode changes, so a click is not lost", () => {
+    const { action, status } = load();
+    status("working");
+    action.innerHTML = "untouched";
+    status("working");
+    status("waiting");
+    expect(action.innerHTML).toBe("untouched");
+    status("done");
+    expect(action.innerHTML).toContain("<svg");
   });
 
   it("renders Cancel disabled when the status says it is already cancelling", () => {

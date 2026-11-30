@@ -63,16 +63,22 @@ export function html(showRaw: boolean): string {
   .thumb img { max-width: 100%; max-height: 100%; }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dims { opacity: .65; white-space: nowrap; }
-  #composer .remove { padding: 0 5px; color: var(--vscode-foreground); background: transparent; border: 0; }
+  #composer .remove { display: flex; padding: 3px; color: var(--vscode-foreground); background: transparent; border: 0; }
   #composer .remove:hover { background: var(--vscode-toolbar-hoverBackground); }
   #toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 6px; }
   #toolbar .grp { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  #composer .tool { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--vscode-panel-border); border-radius: 13px; }
+  #composer .tool { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; font-size: 12px; color: var(--vscode-foreground); background: transparent; border: 1px solid var(--vscode-button-border, transparent); border-radius: 6px; }
   #composer .tool:hover { background: var(--vscode-toolbar-hoverBackground); }
+  #composer #roles { height: 24px; padding: 0 10px; border-radius: 12px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  #composer #roles:hover { background: var(--vscode-button-secondaryHoverBackground); }
   #composer #rawbtn[aria-pressed="true"] { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-  #composer #action { width: 28px; height: 28px; min-width: 0; padding: 0; border-radius: 4px; border: 0; }
-  #composer #action[data-mode="cancel"] { color: var(--vscode-button-foreground); background: var(--vscode-errorForeground); }
+  /* Two ids: these must outrank the .tool pill style above. */
+  #composer #action { width: 28px; height: 28px; min-width: 0; padding: 0; border-radius: 4px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: 1px solid var(--vscode-button-border, transparent); }
+  #composer #action[data-mode="start"]:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+  #composer #action[data-mode="start"]:disabled { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border-color: var(--vscode-button-border, var(--vscode-panel-border)); }
+  #composer #action[data-mode="cancel"] { background: var(--vscode-errorForeground); }
   #composer svg { width: 16px; height: 16px; fill: currentColor; }
+  #composer .remove svg { width: 12px; height: 12px; }
   /* end composer */
   #viewer { max-width: 92vw; padding: 8px; text-align: right; color: var(--vscode-foreground); background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border); border-radius: 6px; }
   #viewer img { display: block; max-width: 100%; max-height: 80vh; }
@@ -127,8 +133,9 @@ const STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" 
 function syncAction() {
   const a = $('action'), p = $('prompt');
   const label = running ? 'Cancel run' : 'Start run';
-  a.dataset.mode = running ? 'cancel' : 'start';
-  a.innerHTML = running ? STOP : UP;
+  const mode = running ? 'cancel' : 'start';
+  // Replacing the icon between mouse down and up would swallow the click, and this runs after every run event.
+  if (a.dataset.mode !== mode) { a.dataset.mode = mode; a.innerHTML = running ? STOP : UP; }
   a.setAttribute('aria-label', label); a.setAttribute('title', label);
   a.disabled = running ? cancelSent : !(p.value || '').trim();
   p.placeholder = running ? 'Run in progress. You can draft the next prompt.' : 'Send any prompt...';
@@ -139,9 +146,11 @@ function grow() { // tolerate a missing or zero scrollHeight
   if (p.scrollHeight) p.style.height = p.scrollHeight + 'px';
 }
 $('prompt').addEventListener('input', () => { grow(); syncAction(); });
+const FILE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1h6.5L13 4.5V15H3V1zm1.2 1.2v11.6h7.6V5.5H8.5V2.2H4.2z"/></svg>';
+const REMOVE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 3.5L8 7.1l3.6-3.6.9.9L8.9 8l3.6 3.6-.9.9L8 8.9l-3.6 3.6-.9-.9L7.1 8 3.5 4.4z"/></svg>';
 function renderAttachments() {
   const list = document.getElementById('attachments');
-  list.innerHTML = attachments.map((a, i) => '<li title="' + esc(a.path) + '"><button class="thumb" data-view="' + i + '"' + (a.preview ? ' aria-label="Preview ' + esc(a.name) + '"><img src="' + esc(a.preview) + '" alt="">' : ' disabled aria-hidden="true">📄') + '</button><span class="name">' + esc(a.name) + '</span><span class="dims"></span><button class="remove" data-remove="' + i + '" aria-label="Remove ' + esc(a.name) + '" title="Remove ' + esc(a.name) + '">×</button></li>').join('');
+  list.innerHTML = attachments.map((a, i) => '<li title="' + esc(a.path) + '"><button class="thumb" data-view="' + i + '"' + (a.preview ? ' aria-label="Preview ' + esc(a.name) + '" title="Preview ' + esc(a.name) + '"><img src="' + esc(a.preview) + '" alt="">' : ' disabled aria-hidden="true">' + FILE) + '</button><span class="name">' + esc(a.name) + '</span><span class="dims"></span><button class="remove" data-remove="' + i + '" aria-label="Remove ' + esc(a.name) + '" title="Remove ' + esc(a.name) + '">' + REMOVE + '</button></li>').join('');
   list.querySelectorAll('img').forEach((img) => img.onload = () => { img.closest('li').querySelector('.dims').textContent = img.naturalWidth + '×' + img.naturalHeight; });
   list.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { document.getElementById('viewer-img').src = attachments[Number(b.dataset.view)].preview; document.getElementById('viewer').showModal(); });
   list.querySelectorAll('[data-remove]').forEach((b) => b.onclick = () => { for (const a of attachments.splice(Number(b.dataset.remove), 1)) vscode.postMessage({ type: 'discard', path: a.path }); renderAttachments(); });
