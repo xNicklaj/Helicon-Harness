@@ -7,7 +7,8 @@
  * Config comes from the HARNESS_MCP_SPEC env var (JSON, see McpSpec).
  * Every call is appended to `events_file` so the harness can persist it.
  */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { runPreset, type Presets } from "../presets/presets.js";
@@ -22,6 +23,8 @@ export interface McpSpec {
   attempt?: number;
   role?: string;
   progress?: boolean;
+  /** Allow deleting files/directories strictly inside `cwd` (writable roles only). */
+  allow_delete?: boolean;
 }
 
 export const HARNESS_MCP_PATH = fileURLToPath(import.meta.url);
@@ -35,14 +38,70 @@ export function harnessMcpEntry(): string {
 
 type Json = Record<string, unknown>;
 
+function normForCompare(p: string): string {
+  return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+function isInsideRoot(root: string, candidate: string): { ok: boolean; rel: string } {
+  const rel = relative(normForCompare(root), normForCompare(candidate));
+  const ok = rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  return { ok, rel };
+}
+
+/** Deletes a file or tree strictly inside `rootDir` without ever following symlinks or junctions. */
+export function deleteScopedPath(rootDir: string, targetPath: string, recursive = false): { deleted: string } {
+  if (typeof targetPath !== "string" || !targetPath.trim()) throw new Error("path must be a non-empty string");
+  const root = realpathSync(rootDir);
+  const resolved = resolve(root, targetPath);
+  const { ok, rel } = isInsideRoot(root, resolved);
+  if (!ok) throw new Error(`refusing to delete "${targetPath}": path is outside the workspace (${root})`);
+  const firstSeg = rel.split(/[\\/]/)[0]!;
+  if (firstSeg === ".git") throw new Error(`refusing to delete "${targetPath}": .git is protected`);
+
+  try {
+    lstatSync(resolved);
+  } catch {
+    throw new Error(`path does not exist: ${targetPath}`);
+  }
+  const parentReal = realpathSync(dirname(resolved));
+  if (normForCompare(parentReal) !== normForCompare(root) && !isInsideRoot(root, parentReal).ok) {
+    throw new Error(`refusing to delete "${targetPath}": parent resolves outside the workspace`);
+  }
+
+  const removeNoFollow = (p: string): void => {
+    const cur = lstatSync(p);
+    if (cur.isSymbolicLink()) {
+      try {
+        unlinkSync(p);
+      } catch {
+        rmdirSync(p); // Windows directory junctions
+      }
+      return;
+    }
+    if (cur.isDirectory()) {
+      const real = realpathSync(p);
+      if (!isInsideRoot(root, real).ok) throw new Error(`refusing to traverse directory outside workspace: ${p}`);
+      const entries = readdirSync(p);
+      if (entries.length && !recursive) throw new Error(`directory is not empty (pass recursive: true to delete): ${targetPath}`);
+      for (const name of entries) removeNoFollow(join(p, name));
+      rmdirSync(p);
+      return;
+    }
+    unlinkSync(p);
+  };
+  removeNoFollow(resolved);
+  return { deleted: relative(root, resolved).replace(/\\/g, "/") };
+}
+
 export function toolList(spec: McpSpec): Json[] {
   const names = Object.keys(spec.presets);
-  const tools: Json[] = [
-    {
+  const tools: Json[] = [];
+  if (names.length) {
+    tools.push({
       name: "run_preset",
       description:
         "Run one of the project's named command presets (tests, lint, build, ...) in this task's environment. " +
-        `Allowed presets: ${names.join(", ") || "(none)"}. Returns exit code and output.`,
+        `Allowed presets: ${names.join(", ")}. Returns exit code and output.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -51,8 +110,24 @@ export function toolList(spec: McpSpec): Json[] {
         },
         required: ["name"],
       },
-    },
-  ];
+    });
+  }
+  if (spec.allow_delete) {
+    tools.push({
+      name: "delete_file",
+      description:
+        "Delete a file or directory strictly inside the current workspace directory. " +
+        "Refuses paths outside the workspace, symlinks escaping the workspace, and .git. Pass recursive: true for non-empty directories.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          recursive: { type: "boolean" },
+        },
+        required: ["path"],
+      },
+    });
+  }
   if (spec.progress !== false) {
     tools.push({
       name: "report_progress",
@@ -86,6 +161,22 @@ export async function handle(spec: McpSpec, msg: Json, log: (e: Json) => void): 
       if (p.name === "report_progress" && spec.progress !== false) {
         log({ type: "progress", message: String(args.message ?? "").slice(0, 500) });
         return reply({ content: [{ type: "text", text: "ok" }] });
+      }
+      if (p.name === "delete_file") {
+        if (!spec.allow_delete) {
+          log({ type: "file.delete_denied", path: String(args.path ?? ""), error: "delete_file is not allowed for this role" });
+          return reply({ isError: true, content: [{ type: "text", text: "delete_file is not allowed for this role" }] });
+        }
+        const target = String(args.path ?? "");
+        const recursive = Boolean(args.recursive);
+        try {
+          const { deleted } = deleteScopedPath(spec.cwd, target, recursive);
+          log({ type: "file.deleted", path: deleted, recursive });
+          return reply({ isError: false, content: [{ type: "text", text: `deleted ${deleted}` }] });
+        } catch (e) {
+          log({ type: "file.delete_denied", path: target, error: (e as Error).message });
+          return reply({ isError: true, content: [{ type: "text", text: (e as Error).message }] });
+        }
       }
       if (p.name !== "run_preset") return fail(-32602, `unknown tool ${p.name}`);
       const name = String(args.name ?? "");

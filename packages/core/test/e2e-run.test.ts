@@ -50,9 +50,10 @@ describe("end to end (fake CLIs)", () => {
     }
     // workers run in worktrees, never in the main checkout
     for (const c of calls.filter((c) => c.role === "worker")) expect(c.cwd).not.toBe(repo);
-    // workers get harness-mcp and never Bash
+    // workers get harness-mcp (including delete_file) and never Bash
     const w = calls.find((c) => c.role === "worker")!;
     expect(w.argv[w.argv.indexOf("--disallowedTools") + 1]).toContain("Bash");
+    expect(w.argv[w.argv.indexOf("--allowedTools") + 1]!.split(",")).toContain("mcp__harness__delete_file");
     // Claude roles with tools can invoke skills; tool-less roles stay tool-less
     for (const flag of ["--tools", "--allowedTools"]) expect(w.argv[w.argv.indexOf(flag) + 1]!.split(",")).toContain("Skill");
     const router = calls.find((c) => c.role === "router")!;
@@ -107,15 +108,15 @@ describe("end to end (fake CLIs)", () => {
     const settings = (role: string) => JSON.parse(argv(role)[argv(role).indexOf("--settings") + 1]!);
     expect(argv("plan_reviewer")).not.toContain("--settings"); // nothing to deny, and no MCP server selected
     expect(argv("worker")).not.toContain("--dangerously-skip-permissions");
-    expect(settings("worker")).toEqual({ permissions: { deny: ["command(*)"], allow: ["mcp(helicon-worker_harness/*)"] } });
+    expect(settings("worker")).toEqual({ permissions: { deny: ["command(*)"], allow: ["write_file(*)", "mcp(helicon-worker_harness/*)"] } });
     h.close();
   });
 
-  it("runs the tests preset for a task that lists no checks", async () => {
+  it("runs the tests preset when checks is omitted, and runs none when checks is explicitly []", async () => {
     const { h, events } = setup({
       router: [route],
       scanner: [scan],
-      planner: [{ questions: [], tasks: [task("t1", [], { checks: [] })] }],
+      planner: [{ questions: [], tasks: [task("t1", [], { checks: undefined })] }],
       plan_reviewer: [{ findings: [], summary: "ok" }],
       worker: [{ structured: done(), writes: { "feature.txt": "bad" } }, { structured: done(), writes: { "feature.txt": "good" } }],
       reviewer: [accept],
@@ -127,6 +128,21 @@ describe("end to end (fake CLIs)", () => {
     expect(events.filter((e) => e.type === "attempt.resolved").map((e) => e.data.outcome)).toEqual(["rejected", "accepted"]);
     expect(events.some((e) => e.type === "preset.ran" && e.data.preset === "tests")).toBe(true);
     h.close();
+
+    // Explicit checks: [] (e.g. docs-only task) runs no check presets at all.
+    const docs = setup({
+      router: [route],
+      scanner: [scan],
+      planner: [{ questions: [], tasks: [task("docs-1", [], { files_in_scope: ["docs/report.md"], checks: [] })] }],
+      plan_reviewer: [{ findings: [], summary: "ok" }],
+      worker: [{ structured: done("Wrote report"), writes: { "docs/report.md": "# Report\n" } }],
+      reviewer: [accept],
+      final_reviewer: [accept],
+    });
+    const s2 = await docs.h.orchestrator.run({ prompt: "Write a report" });
+    expect(s2.status).toBe("promoted");
+    expect(docs.events.filter((e) => e.type === "preset.ran")).toHaveLength(0);
+    docs.h.close();
   });
 
   it("notices when an alias starts serving a new model (the persona stays)", async () => {

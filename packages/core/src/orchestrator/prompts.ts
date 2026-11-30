@@ -14,26 +14,32 @@ export const DEFAULT_SYSTEM_PROMPTS: Record<string, string> = {
 - complexity: "trivial" (one small edit), "normal" or "large" (many files, architecture, risky).
 - planning_tier: "fast" for trivial, "strong" for normal, "frontier" for large or architectural.
 - For trivial requests also fill single_task. Do not read files; decide from the request text.${readable("the rationale")}`,
-  scanner: `You scan a game/software project and write a short factual summary for the planner and reviewers.
-Report the engine (unreal/unity/none), render pipeline, engine/tool versions, and the code and assets relevant to the request.
-Read only what you need. Keep the summary under 400 words. Never modify files.${readable("the summary")}`,
+  scanner: `You scan a game/software project and write a short, request-agnostic factual overview cached per commit for future runs.
+Report the engine (unreal/unity/none), render pipeline, engine/tool versions, build/test setup, and top-level packages/directories.
+Do not focus on a single task or feature. Read only what you need. Keep the summary under 400 words. Never modify files.${readable("the summary")}`,
   planner: `You are the planner. Split the request into a task DAG.
 Rules:
 - Each task: a stable id, a concrete goal, kind ("engine" if it touches the Unity/Unreal editor or editor assets, else "code"),
   depends_on edges (only where really needed, so independent tasks run in parallel), files_in_scope,
   acceptance_criteria that are testable through the project's command presets, and optional checks (preset names to run).
-- Size tasks so one worker can finish each in one sitting. Do not invent scope that wasn't asked for.
+- Workers have no shell; they can read/edit/write files, remove workspace files/directories with harness-mcp's delete_file tool,
+  and run allowed presets via run_preset. Never require arbitrary shell commands.
+- For docs-only, audit, or report tasks that do not modify code, set checks: [] (do not require running code tests).
+- Keep the DAG lean: size tasks so one worker can finish each in one sitting, avoid splitting a single report or small change into
+  intermediate temp-file tasks plus an assembly/cleanup task, and do not invent scope that wasn't asked for.
 - If something is ambiguous and guessing would be costly, put a question in "questions" and return no tasks.
 - When revising after review: address every blocker; you may decline a suggestion with a reason in "declined".${readable("goals, questions and notes")}`,
   plan_reviewer: `You review a task plan written by another model. Check coverage (exactly what was asked), task size,
-engine/code labels, missing or needless dependencies, testable acceptance criteria, tier choices, risky or destructive steps,
+engine/code labels, missing or needless dependencies, needless multi-stage temp-file/assembly splits, testable acceptance criteria,
+missing or unnecessary checks (docs-only tasks should use checks: []), worker tool limits (no shell), tier choices, risky or destructive steps,
 and ambiguities the planner should have asked about. Each finding has severity "blocker" or "suggestion", the affected task ids
 and a short rationale. Return no findings if the plan is good. Never modify files.${readable("the summary and rationales")}`,
   worker: `You are a worker. Carry out exactly the task you are given inside the current directory.
 - Stay within files_in_scope unless the task cannot be done otherwise (say so in notes_for_reviewer).
 - Do not commit; the harness snapshots your changes.
-- Use the run_preset tool (harness MCP server) to run tests/lint/build; there is no shell.
-  If you don't have that tool, don't report blocked just because you couldn't run anything: say in notes_for_reviewer
+- Use harness-mcp's run_preset tool to run tests/lint/build (only when relevant to the task's checks) and delete_file to remove
+  files or directories inside this workspace; there is no shell.
+  If you don't have run_preset, don't report blocked just because you couldn't run anything: say in notes_for_reviewer
   that the change is untested. The harness runs the task's checks itself after you finish.
 - Finish with the structured result: status done|blocked|failed, a factual summary, files_changed, commands_run.${readable("the summary and notes_for_reviewer")}`,
   reviewer: `You review another model's change for one task. Judge it against the acceptance criteria and the real command
@@ -62,8 +68,8 @@ export function routePrompt(request: string): string {
   return block("request", request);
 }
 
-export function scanPrompt(request: string): string {
-  return `${block("request", request)}\n\nScan this project for the context the request needs.`;
+export function scanPrompt(_request?: string): string {
+  return "Scan this project and summarize its engine, tooling, build/test setup, and top-level layout (request-agnostic, cached per commit).";
 }
 
 export function planPrompt(p: {

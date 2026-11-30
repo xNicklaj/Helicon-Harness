@@ -28,21 +28,27 @@ type Seat = { model: string; cli: string; family: Family };
 
 /** Runs a set of presets in an environment and returns their outputs. */
 export async function runChecks(ctx: RunContext, names: string[], cwd: string, taskId?: string, attempt?: number): Promise<CheckOutput[]> {
-  const out: CheckOutput[] = [];
-  for (const n of names) {
-    const p = ctx.project.presets[n];
-    if (!p) {
-      out.push({ preset: n, exit_code: 127, output: `preset ${n} is not defined in .harness/commands.yaml` });
-      continue;
+  if (!names.length) return [];
+  const release = ctx.checkLock ? await ctx.checkLock.acquire(taskId ?? "final-review") : undefined;
+  try {
+    const out: CheckOutput[] = [];
+    for (const n of names) {
+      const p = ctx.project.presets[n];
+      if (!p) {
+        out.push({ preset: n, exit_code: 127, output: `preset ${n} is not defined in .harness/commands.yaml` });
+        continue;
+      }
+      const builtins = { project: ctx.project.yaml.project_file ? `${cwd}/${ctx.project.yaml.project_file}` : cwd };
+      const started_at = new Date().toISOString();
+      const r = await runPreset(n, p, {}, { cwd, builtins, signal: ctx.signal });
+      const blob = undefined;
+      ctx.bus.emit({ type: "preset.ran", ...ids(ctx, taskId, attempt), blobs: blob, data: { preset: n, started_at, argv: r.argv, exit_code: r.exit_code, duration_ms: r.duration_ms, output: r.output.slice(-20000), source: "harness" } });
+      out.push({ preset: n, exit_code: r.exit_code, output: r.output });
     }
-    const builtins = { project: ctx.project.yaml.project_file ? `${cwd}/${ctx.project.yaml.project_file}` : cwd };
-    const started_at = new Date().toISOString();
-    const r = await runPreset(n, p, {}, { cwd, builtins, signal: ctx.signal });
-    const blob = undefined;
-    ctx.bus.emit({ type: "preset.ran", ...ids(ctx, taskId, attempt), blobs: blob, data: { preset: n, started_at, argv: r.argv, exit_code: r.exit_code, duration_ms: r.duration_ms, output: r.output.slice(-20000), source: "harness" } });
-    out.push({ preset: n, exit_code: r.exit_code, output: r.output });
+    return out;
+  } finally {
+    release?.();
   }
-  return out;
 }
 
 function subject(goal: string): string {
@@ -66,8 +72,8 @@ export function commitMessage(ctx: RunContext, task: TaskSpec, summary: string, 
 export async function runTask(ctx: RunContext, task: TaskSpec): Promise<TaskOutcome> {
   const cfg = ctx.project.layered.config;
   const workerRole = cfg.roles.worker!;
-  // Checks are optional in a plan; without this a task can merge with nothing run.
-  if (!task.checks?.length && ctx.project.presets.tests) task.checks = ["tests"];
+  // Checks are optional in a plan: omitted defaults to `tests`, while explicit `[]` opts out (e.g. docs-only tasks).
+  if (task.checks === undefined && ctx.project.presets.tests) task.checks = ["tests"];
   const ladder = buildLadder(cfg, {
     tier: task.tier ?? workerRole.tier ?? "strong",
     family: task.worker ?? (workerRole.family as Family | undefined) ?? "claude",
@@ -78,7 +84,7 @@ export async function runTask(ctx: RunContext, task: TaskSpec): Promise<TaskOutc
   let attempt = 0;
   ctx.bus.emit({ type: "task.started", ...ids(ctx, task.id), data: { goal: task.goal, kind: task.kind, ladder } });
 
-  for (let i = 0; i < ladder.length; i++) {
+  ladderLoop: for (let i = 0; i < ladder.length; i++) {
     const step = ladder[i]!;
     if (i > 0) {
       const prev = ladder[i - 1]!;
@@ -92,6 +98,11 @@ export async function runTask(ctx: RunContext, task: TaskSpec): Promise<TaskOutc
       attempt++;
       const r = await runAttempt(ctx, task, step, attempt, failures, cfg.escalation.continue_from_attempt ? authors : []);
       if (r.kind === "merged") return { status: "merged", merged: r.merged };
+      if (r.kind === "blocked") {
+        // Blocked signals a missing capability or impossible criterion; skip remaining ladder rungs and respec/ask user.
+        failures.push(r.failure);
+        break ladderLoop;
+      }
       if (r.kind === "infra") {
         ctx.bus.emit({ type: "attempt.resolved", ...ids(ctx, task.id, attempt), data: { outcome: "infra_retry", error: r.error } });
         if (infraRetries++ < 1) continue; // retry once on the same tier
@@ -124,6 +135,7 @@ export async function runTask(ctx: RunContext, task: TaskSpec): Promise<TaskOutc
 type AttemptResult =
   | { kind: "merged"; merged: MergedTask }
   | { kind: "failed"; failure: FailureRecord; author?: Seat }
+  | { kind: "blocked"; failure: FailureRecord; author?: Seat }
   | { kind: "infra"; error: string; model?: string }
   | { kind: "conflict"; files: string[]; model?: string };
 
@@ -258,7 +270,8 @@ async function runAttempt(ctx: RunContext, task: TaskSpec, step: LadderStep, att
     if (result.status !== "done") {
       await rollbackEnv(ctx, task, env, attempt);
       ctx.bus.emit({ type: "attempt.resolved", ...ids(ctx, task.id, attempt), data: { outcome: "rejected", reason: `worker ${result.status}`, summary: result.summary } });
-      return { kind: "failed", author, failure: { attempt, model: w.model.id, tier: step.tier, diffStat: "", findings: [], failing: [], error: `worker reported ${result.status}: ${result.summary}`, kind: "worker_failed" } };
+      const failure: FailureRecord = { attempt, model: w.model.id, tier: step.tier, diffStat: "", findings: [], failing: [], error: `worker reported ${result.status}: ${result.summary}`, kind: "worker_failed" };
+      return { kind: result.status === "blocked" ? "blocked" : "failed", author, failure };
     }
 
     // User edits in the main checkout during an engine task: pause, no snapshot, ask.

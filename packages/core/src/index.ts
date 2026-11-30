@@ -20,7 +20,7 @@ export * from "./runners/claude.js";
 export * from "./runners/agy.js";
 export * from "./presets/presets.js";
 export * from "./mcp/client.js";
-export { HARNESS_MCP_PATH, harnessMcpEntry, type McpSpec } from "./mcp/harness-mcp.js";
+export { HARNESS_MCP_PATH, deleteScopedPath, harnessMcpEntry, type McpSpec } from "./mcp/harness-mcp.js";
 export * from "./vcs/adapter.js";
 export * from "./vcs/git.js";
 export * from "./vcs/diversion.js";

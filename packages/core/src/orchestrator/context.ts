@@ -37,6 +37,8 @@ export interface RunContext {
   userEdits: Map<string, string[]>;
   /** Serializes integration-ref updates. */
   mergeLock: OwnedLock;
+  /** Serializes command-preset check runs across parallel tasks so heavy test suites don't starve each other. */
+  checkLock?: OwnedLock;
   journals?: Journals;
 }
 

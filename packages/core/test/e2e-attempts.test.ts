@@ -55,8 +55,38 @@ describe("end to end (fake CLIs)", () => {
     expect(git(repo, "rev-parse", "main")).toBe(base);
     expect(existsSync(join(repo, "feature.txt"))).toBe(false);
     expect(events.some((e) => e.type === "run.rolled_back")).toBe(true);
+    expect(events.some((e) => e.type === "studio.message" && String(e.data.text).includes("refs/harness/runs/"))).toBe(true);
     // user feedback becomes a confirmed studio lesson
     expect(h.orchestrator.journals.read("studio")[0]!.text).toContain("Not what I wanted");
+    h.close();
+  });
+
+  it("short-circuits escalation when a worker reports blocked and respecs in one planner call", async () => {
+    const blocked = { task_id: "$TASK", status: "blocked", summary: "Cannot satisfy impossible criterion.", files_changed: [], commands_run: [] };
+    const { f, h, events } = setup({
+      router: [route],
+      scanner: [scan],
+      planner: [
+        { questions: [], tasks: [task("t1"), task("t2", ["t1"], { checks: [] })] },
+        { questions: [], tasks: [task("t2-respec", [], { checks: [] })] },
+      ],
+      plan_reviewer: [{ findings: [], summary: "ok" }],
+      worker: [
+        { structured: done(), writes: { "feature.txt": "good" } },
+        { structured: blocked },
+        { structured: done("Done after respec"), writes: { "second.txt": "ok" } },
+      ],
+      reviewer: [accept],
+      final_reviewer: [accept],
+    });
+    const s = await h.orchestrator.run({ prompt: "Two tasks" });
+    expect(s.status).toBe("promoted");
+    // No escalation ladder climb on blocked: 1 attempt on t2, then straight to respec
+    expect(events.filter((e) => e.type === "escalation")).toHaveLength(0);
+    expect(f.calls().filter((c) => c.role === "worker")).toHaveLength(3);
+    // Initial plan + 1 respec call (no checkPlanGraph retry)
+    expect(f.calls().filter((c) => c.role === "planner")).toHaveLength(2);
+    expect(f.calls().filter((c) => c.role === "planner")[1]!.prompt).toContain("depends_on: []");
     h.close();
   });
 

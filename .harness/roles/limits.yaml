@@ -1,2 +1,2 @@
-# Each check reinstalls, builds and runs every test. Parallel tasks made those runs compete until tests timed out.
-parallel_code_tasks: 1
+# Checks are serialized by checkLock, so parallel code tasks run concurrently without competing on npm test.
+parallel_code_tasks: 2

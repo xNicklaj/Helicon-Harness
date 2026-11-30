@@ -53,9 +53,9 @@ function hook(matcher: string, permissionDecision: "allow" | "deny") {
  * Session settings: the user's MCP servers selected for this run may be called unasked; agy roles also get their deny rules.
  * `runServers` are the harness and project servers handed to this run, which keep their own allow rules.
  */
-function runSettings(cli: CliName, role: string, deny: string[], runServers: string[], selected: string[]): Record<string, unknown> | undefined {
+function runSettings(cli: CliName, role: string, deny: string[], allowExtra: string[], runServers: string[], selected: string[]): Record<string, unknown> | undefined {
   if (cli === "agy") {
-    const allow = [...runServers.map((n) => `${agyPluginName(role)}_${n}`), ...selected].map((n) => `mcp(${n}/*)`);
+    const allow = [...allowExtra, ...runServers.map((n) => `${agyPluginName(role)}_${n}`).map((n) => `mcp(${n}/*)`), ...selected.map((n) => `mcp(${n}/*)`)];
     const permissions = { ...(deny.length ? { deny } : {}), ...(allow.length ? { allow } : {}) };
     return Object.keys(permissions).length ? { permissions } : undefined;
   }
@@ -133,25 +133,27 @@ export class RoleInvoker {
     let system = systemPromptFor(o.role, p.root, rc.system_prompt);
     if (persona.promptLine) system += `\n\n${persona.promptLine}`;
 
-    const { servers, allowed, eventsFile } = this.mcpFor(o, rc.commands ?? [], model.cli);
     const tools = [...(rc.tools ?? [])];
     if (rc.bash) tools.push("Bash");
     // Skills and slash commands load either way; Claude can only invoke them with this tool. Tool-less roles stay tool-less.
     if (tools.length && !tools.includes("Skill")) tools.push("Skill");
-    // Tool-less roles get no MCP; a project server of the same name keeps its own rules.
-    const selected = tools.length ? (this.selectedMcp.get(o.ids.run ?? "") ?? []).filter((n) => !servers[n]) : [];
     const disallowed = [...(rc.disallowed_tools ?? [])];
     if (!rc.bash) disallowed.push("Bash");
     if (!rc.allow_subagents) disallowed.push("Task", "Agent");
-    const readOnly = !tools.some((t) => ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"].includes(t));
+    const canWriteFiles = tools.some((t) => ["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(t));
+    const readOnly = !canWriteFiles && !tools.includes("Bash");
+    const { servers, allowed, eventsFile } = this.mcpFor(o, rc.commands ?? [], model.cli, canWriteFiles);
+    // Tool-less roles get no MCP; a project server of the same name keeps its own rules.
+    const selected = tools.length ? (this.selectedMcp.get(o.ids.run ?? "") ?? []).filter((n) => !servers[n]) : [];
     const permissionMode =
       model.cli === "claude"
         ? rc.permission_mode ?? (readOnly ? "dontAsk" : "acceptEdits")
         : rc.bash && o.envKind !== "main"
           ? "bypassPermissions" // agy: only for a role granted a shell, never in the main checkout
           : rc.permission_mode;
-    // Headless agy runs commands and writes files even without the skip flag; only deny rules stop it.
+    // Headless agy denies write_file unless allowed when --dangerously-skip-permissions isn't passed; deny rules block shell/writes.
     const deny = [...(rc.bash ? [] : ["command(*)"]), ...(readOnly ? ["write_file(*)"] : [])];
+    const allowExtra = !readOnly && permissionMode !== "bypassPermissions" ? ["write_file(*)"] : [];
     const timeouts = cfg.timeouts;
     const dims = {
       role: o.role,
@@ -180,7 +182,7 @@ export class RoleInvoker {
       mcpServers: servers,
       permissionMode,
       userMcp: selected.length > 0,
-      settings: runSettings(model.cli, o.role, deny, Object.keys(servers), selected),
+      settings: runSettings(model.cli, o.role, deny, allowExtra, Object.keys(servers), selected),
       maxTurns: rc.max_turns,
       ids: o.ids,
       dims,
@@ -244,7 +246,7 @@ export class RoleInvoker {
     }
   }
 
-  private mcpFor(o: InvokeOptions<SchemaName>, commands: string[], cli: CliName): { servers: Record<string, McpServerSpec>; allowed: string[]; eventsFile?: string } {
+  private mcpFor(o: InvokeOptions<SchemaName>, commands: string[], cli: CliName, allowDelete: boolean): { servers: Record<string, McpServerSpec>; allowed: string[]; eventsFile?: string } {
     const p = this.project;
     const rc = p.layered.config.roles[o.role]!;
     const servers: Record<string, McpServerSpec> = {};
@@ -252,7 +254,8 @@ export class RoleInvoker {
     let eventsFile: string | undefined;
     const presets: Presets = {};
     for (const c of commands) if (p.presets[c]) presets[c] = p.presets[c]!;
-    if (Object.keys(presets).length) {
+    const hasPresets = Object.keys(presets).length > 0;
+    if (hasPresets || allowDelete) {
       const dir = join(p.stateDir, "mcp-events");
       mkdirSync(dir, { recursive: true });
       eventsFile = join(dir, `${newId("mcp", 6)}.jsonl`);
@@ -265,9 +268,12 @@ export class RoleInvoker {
         task: o.ids.task,
         attempt: o.ids.attempt,
         role: o.role,
+        allow_delete: allowDelete,
       };
       servers.harness = { type: "stdio", command: process.execPath, args: [harnessMcpEntry()], env: { HARNESS_MCP_SPEC: JSON.stringify(spec) } };
-      allowed.push("mcp__harness__run_preset", "mcp__harness__report_progress");
+      if (hasPresets) allowed.push("mcp__harness__run_preset");
+      if (allowDelete) allowed.push("mcp__harness__delete_file");
+      allowed.push("mcp__harness__report_progress");
     }
     const wanted = (o.task?.mcp_servers ?? []).filter((s) => !rc.mcp_servers || rc.mcp_servers.includes(s));
     for (const name of wanted) {

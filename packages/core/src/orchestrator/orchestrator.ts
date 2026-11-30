@@ -138,6 +138,7 @@ export class Orchestrator {
       addDirs,
       mainLock: new OwnedLock(),
       mergeLock: new OwnedLock(),
+      checkLock: new OwnedLock(),
       signal: controller.signal,
       merged: new Map(),
       userEdits: new Map(),
@@ -254,7 +255,7 @@ export class Orchestrator {
       return cached;
     }
     const r = await this.withThrowaway(ctx, ctx.run.base, "scan", (env) =>
-      this.invoker.invoke({ role: "scanner", schema: "scan", prompt: scanPrompt(ctx.request), cwd: env.dir, addDirs: ctx.addDirs, envKind: "throwaway", ids: ids(ctx), signal: ctx.signal }),
+      this.invoker.invoke({ role: "scanner", schema: "scan", prompt: scanPrompt(), cwd: env.dir, envKind: "throwaway", ids: ids(ctx), signal: ctx.signal }),
     );
     if (!r.ok) {
       if (r.kind === "cancelled") throw new CancelledError();
@@ -413,7 +414,7 @@ export class Orchestrator {
         scan: ctx.scan,
         presets: Object.keys(this.project.presets),
         previous: [task],
-        feedback: `Task ${task.id} failed on every model of the escalation ladder. Failures:\n${out.failures.map((f) => `- ${f.model}: ${f.error ?? f.findings.map((x) => x.rationale).join("; ")}`).join("\n")}\nRewrite it as exactly ONE task with id "${task.id}-respec" (same dependencies) that is achievable, or return no tasks if it cannot be done.`,
+        feedback: `Task ${task.id} failed on every model of the escalation ladder. Failures:\n${out.failures.map((f) => `- ${f.model}: ${f.error ?? f.findings.map((x) => x.rationale).join("; ")}`).join("\n")}\nRewrite it as exactly ONE task with id "${task.id}-respec" and depends_on: [] (the harness restores its dependencies) that is achievable, or return no tasks if it cannot be done.`,
       });
       const { plan } = await this.invokePlanner(ctx, "frontier", prompt).catch(() => ({ plan: { tasks: [], questions: [] } as Plan }));
       const re = plan.tasks.find((t) => t.id === `${task.id}-respec`) ?? plan.tasks[0];
@@ -562,6 +563,9 @@ export class Orchestrator {
     await this.project.vcs.rollbackRun(ctx.run);
     if (wasSwitched) await this.project.editor.perform(this.project.vcs.capabilities().editorRestartOnSwitch ? "restart" : "reload", { run: ctx.run.runId });
     this.journals.recordRun(this.bus, ctx.run.runId, "rejected", ctx, feedback);
+    if (ctx.merged.size > 0) {
+      this.bus.emit({ type: "studio.message", run: ctx.run.runId, data: { persona: "Hermes", text: `Run rolled back (${reason}); ${ctx.merged.size} completed task(s) are still saved on ${ctx.run.integrationRef}.`, raw: "run.rolled_back" } });
+    }
     this.bus.emit({ type: "run.rolled_back", run: ctx.run.runId, data: { reason, feedback, target: ctx.run.targetBranch } });
     this.bus.emit({ type: "run.finished", run: ctx.run.runId, data: { status: "rolled_back", reason } });
   }

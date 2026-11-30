@@ -31,24 +31,28 @@ async function runWith(attachments: string[] | undefined) {
 }
 
 const hasDir = (c: { argv: string[] }) => c.argv.some((a) => /attachments$/.test(a));
-const fileTools = ["scanner", "planner", "plan_reviewer", "worker", "reviewer", "final_reviewer"];
+const fileTools = ["planner", "plan_reviewer", "worker", "reviewer", "final_reviewer"];
 
 describe("attachments", () => {
-  it("text + binary attachments outside the project root are readable by every role", async () => {
+  it("text + binary attachments outside the project root are readable by every request-aware role", async () => {
     const base = tmp();
     const paths = [join(base, "spec.md"), join(base, "pic.bin")];
     writeFileSync(paths[0]!, "SPEC-CONTENT-123\n");
     writeFileSync(paths[1]!, Buffer.from([0, 1, 2, 3]));
     const { s, events, calls } = await runWith(paths);
     expect(s.status).toBe("promoted");
-    for (const role of ["router", "scanner", "planner", "worker", "reviewer"]) {
+    for (const role of ["router", "planner", "worker", "reviewer"]) {
       const p = calls.find((c) => c.role === role)!.prompt;
       expect(p).toContain("SPEC-CONTENT-123");
       expect(p).toMatch(new RegExp(`${paths[1]!.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} -> .*attachments[\\\\/]pic\\.bin`));
     }
+    // scanner is cached per commit SHA, so it stays request-agnostic and never receives per-run attachments
+    const scannerCall = calls.find((c) => c.role === "scanner")!;
+    expect(scannerCall.prompt).not.toContain("SPEC-CONTENT-123");
+    expect(hasDir(scannerCall)).toBe(false);
     for (const c of calls) {
       if (fileTools.includes(c.role)) expect(hasDir(c), c.role).toBe(true);
-      else if (c.role === "router" || c.role === "summarizer") expect(hasDir(c), c.role).toBe(false);
+      else if (c.role === "router" || c.role === "scanner" || c.role === "summarizer") expect(hasDir(c), c.role).toBe(false);
     }
     expect(calls.find((c) => c.role === "reviewer")!.prompt).toMatch(/<original_request>[\s\S]*SPEC-CONTENT-123[\s\S]*<\/original_request>/);
     expect(events.find((e) => e.type === "run.started")!.data).toMatchObject({ prompt: "Add the feature", attachments: paths });
