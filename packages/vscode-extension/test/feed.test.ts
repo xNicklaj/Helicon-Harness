@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
 import type { HarnessEvent, RunRecap } from "@helicon/core";
 import { html } from "../src/feedHtml.js";
+import { BUILTIN_CAST, BUILTIN_DEFAULTS } from "@helicon/core";
+import { agentCards } from "../src/agents.js";
 import { LiveAgents, MAX_STEPS, MAX_TEXT } from "../src/live.js";
 import { duration, firstSentence, markdown, render, renderEvent, renderRecap } from "../src/render.js";
 
@@ -172,6 +174,118 @@ describe("live agent blocks", () => {
   });
 });
 
+describe("agents list", () => {
+  const live = (agent: string, data: object) => ({ ...event("agent.live", { agent, ...data }), ts: "2026-01-01T00:00:00.000Z" });
+
+  it("lists the whole cast as idle, then shows each agent's model, effort and status", () => {
+    const agents = new LiveAgents();
+    const cards = () => agentCards(BUILTIN_DEFAULTS, BUILTIN_CAST, agents.latest());
+    expect(cards().map((c) => [c.name, c.status, c.effort])).toEqual(BUILTIN_CAST.map((c) => [c.name, "Idle", undefined]));
+    expect(cards()[0]!.model).toBe("Opus 5.5");
+    const start = (id: string, persona: string, effort: string, model = "haiku") => agents.apply(live(id, { kind: "start", persona, model, effort }));
+    const end = (id: string, status: string) => agents.apply(live(id, { kind: "end", status }));
+    const of = (name: string) => cards().find((c) => c.name === name)!;
+    start("a", "Thalia", "low");
+    start("b", "Thalia", "high");
+    end("b", "ok");
+    expect(of("Thalia")).toEqual({ name: "Thalia", model: "Haiku", effort: "low", status: "Working", window: 1_000_000 }); // one invocation still runs
+    end("a", "crashed");
+    expect(of("Thalia")).toMatchObject({ effort: "high", status: "Idle" }); // the newest invocation decides
+    for (const [status, shown] of [["crashed", "Failed"], ["quota", "Limit reached"], ["cancelled", "Idle"]]) {
+      start(status!, "Erato", "medium", "sonnet");
+      end(status!, status!);
+      expect(of("Erato").status).toBe(shown);
+    }
+    start("c", "Calliope", "high", "opus");
+    expect(of("Calliope")).toMatchObject({ window: 1_000_000, tokens: undefined });
+    agents.apply(live("c", { kind: "context", tokens: 170_000 }));
+    end("c", "ok");
+    expect(of("Calliope")).toMatchObject({ tokens: 170_000, status: "Idle" }); // the last value stays
+    start("d", "Calliope", "high", "opus");
+    expect(of("Calliope").tokens).toBeUndefined(); // a new invocation starts empty
+    end("d", "ok");
+    start("g", "Guest: other-model", "low", "other-model");
+    expect(cards().at(-1)).toEqual({ name: "Guest: other-model", model: "other-model", effort: "low", status: "Working" });
+  });
+
+  it("draws the cards with every string escaped", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
+    const stub = (): any => ({ innerHTML: "", dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [] });
+    const list = stub();
+    let handler: (m: { data: unknown }) => void;
+    runInNewContext(script, {
+      acquireVsCodeApi: () => ({ postMessage() {} }),
+      document: { getElementById: (id: string) => (id === "agent-list" ? list : stub()) },
+      window: { addEventListener: (_: string, h: typeof handler) => (handler = h) }, setInterval: () => 0, Date,
+    });
+    const x = '"><img src=x onerror=a()>';
+    handler!({ data: { type: "agents", agents: [{ name: x, model: x, effort: x, status: x }, { name: "Thalia", model: "Haiku", effort: "low", status: "Idle" }] } });
+    expect(list.innerHTML).not.toContain("<img");
+    expect(list.innerHTML).toContain(">Haiku Low</span>");
+    const bar = (extra: object) => {
+      handler!({ data: { type: "agents", agents: [{ name: "a", model: "m", status: "Idle", ...extra }] } });
+      return [/width:([\d.]+)%/.exec(list.innerHTML)![1], /class="pct">([^<]*)</.exec(list.innerHTML)![1]];
+    };
+    expect(bar({ tokens: 170_000, window: 1_000_000 })).toEqual(["17.0", "17% ctx"]);
+    expect(list.innerHTML).toContain('title="170,000 of 1,000,000 tokens"');
+    expect(bar({ tokens: 4000, window: 1_000_000 })).toEqual(["0.4", "&lt;1% ctx"]);
+    expect(bar({ tokens: 2_000_000, window: 1_000_000 })).toEqual(["100.0", "100% ctx"]);
+    expect(bar({ tokens: 34_000 })).toEqual(["0.0", "34k ctx"]);
+    expect(bar({ window: 1_000_000 })).toEqual(["0.0", "– ctx"]);
+    expect(bar({ tokens: x, window: x })).toEqual(["0.0", "– ctx"]);
+  });
+});
+
+describe("collapsible areas", () => {
+  it("animate their content and chevron, except when motion is reduced", () => {
+    const css = /<style>([\s\S]*)<\/style>/.exec(html(false))![1]!;
+    expect(css).toMatch(/details::details-content \{[^}]*transition: block-size/);
+    expect(css).toMatch(/summary::before \{ content: "";[^}]*transition: transform/);
+    expect(css).toMatch(/#tasks summary::after \{[^}]*transition: transform/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\).*transition: none/);
+    expect(css).toMatch(/\.vscode-reduce-motion .*transition: none/);
+  });
+});
+
+describe("status circle", () => {
+  const css = /<style>([\s\S]*)<\/style>/.exec(html(false))![1]!;
+
+  it("fills working, done and failed, and pulses only while working", () => {
+    for (const s of ["Working", "Done", "Failed"]) expect(css).toMatch(new RegExp(`data-state="${s}"\]::before[^{\n]*\{ background: currentColor`));
+    expect(css.match(/animation: pulse/g)).toHaveLength(1);
+    expect(css).toMatch(/data-state="Working"\]::before \{ animation: pulse/);
+  });
+
+  it("stops pulsing when motion is reduced", () => {
+    expect(css).toMatch(/prefers-reduced-motion: reduce\).*animation: none/);
+    expect(css).toMatch(/\.vscode-reduce-motion #sidebar \.state::before \{ animation: none/);
+  });
+});
+
+describe("tasks list", () => {
+  it("draws each task with its status, escaped, and says when there are none", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
+    const stub = (): any => ({ innerHTML: "", dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [] });
+    const list = stub();
+    let handler: (m: { data: unknown }) => void;
+    runInNewContext(script, {
+      acquireVsCodeApi: () => ({ postMessage() {} }),
+      document: { getElementById: (id: string) => (id === "task-list" ? list : stub()) },
+      window: { addEventListener: (_: string, h: typeof handler) => (handler = h) }, setInterval: () => 0, Date,
+    });
+    const send = (tasks: object[]) => (handler!({ data: { type: "tasks", tasks } }), list.innerHTML as string);
+    const x = '"><img src=x onerror=a()>';
+    expect(send([{ id: x, goal: x, kind: x, status: x }])).not.toContain("<img");
+    const o = send([{ id: "t1", goal: "Add the thing\nin detail", kind: "code", status: "running" }]);
+    expect(o).toContain('<span class="task-goal name">Add the thing</span>');
+    expect(o).toMatch(/style="--phase:-\d+ms" data-state="Working">Running<\/span>/);
+    expect(send([{ id: "t", goal: "g", kind: "code", status: "exhausted" }])).not.toContain("--phase");
+    for (const [status, tone] of [["merged", "Done"], ["exhausted", "Failed"], ["waiting for review", "Limit reached"], ["quota paused", "Limit reached"], ["queued", "Idle"]])
+      expect(send([{ id: "t", goal: "g", kind: "code", status }])).toContain(`data-state="${tone}"`);
+    expect(send([])).toBe('<li class="empty">No tasks yet</li>');
+  });
+});
+
 describe("run recap card", () => {
   const recap = (extra: Partial<RunRecap> = {}): RunRecap => ({
     runId: "r1", tasks: 2, modelRuns: 5, tokens: 1234, totalMs: 600_000, activeMs: 480_000,
@@ -288,14 +402,15 @@ describe("webview script", () => {
     const log = stub();
     let handler: ((m: { data: unknown }) => void) | undefined;
     let scrolls = 0;
-    const window = { innerHeight: 100, scrollY: 0, addEventListener: (_: string, h: typeof handler) => (handler = h), scrollTo: () => scrolls++ };
-    const body = { classList: { toggle() {} }, scrollHeight: 100 };
-    runInNewContext(script, { acquireVsCodeApi: () => ({ postMessage() {} }), document: { getElementById: (id: string) => (id === "log" ? log : stub()), createElement: stub, body }, window, setInterval: () => 0, Date });
+    const scroller = { clientHeight: 100, scrollHeight: 100, get scrollTop() { return 0; }, set scrollTop(_: number) { scrolls++; } };
+    const window = { addEventListener: (_: string, h: typeof handler) => (handler = h) };
+    const body = { classList: { toggle() {} } };
+    runInNewContext(script, { acquireVsCodeApi: () => ({ postMessage() {} }), document: { getElementById: (id: string) => (id === "log" ? log : id === "scroll" ? scroller : stub()), createElement: stub, body }, window, setInterval: () => 0, Date });
     const send = (extra: object) => handler!({ data: { type: "live", blocks: [{ agent: "a", head: "h", since: 0, steps: [{ id: "s", html: "x" }], dropped: [], ...extra }] } });
     send({});
     const el = log.children[0];
     expect([el.open, scrolls]).toEqual([true, 1]);
-    body.scrollHeight = 1000; // the reader is now far from the bottom
+    scroller.scrollHeight = 1000; // the reader is now far from the bottom
     send({ end: 65_000 });
     expect([el.open, scrolls, log.children.length]).toEqual([false, 1, 1]);
     expect(el.children[0].children[1].textContent).toBe("1:05");
@@ -451,6 +566,39 @@ describe("message bar", () => {
     expect([menu.hidden, btn.attrs["aria-expanded"]]).toEqual([true, "false"]);
   });
 
+  it("puts the sidebar beside the chat, with the gear opening Roles and unbuilt screens disabled", () => {
+    const out = html(false);
+    expect(out).toMatch(/<aside id="sidebar">[\s\S]*<\/aside>\s*<div id="resizer" role="separator"[^>]*><\/div>\s*<main id="main">[\s\S]*id="log"[\s\S]*id="composer"[\s\S]*<\/main>/);
+    expect(out).toMatch(/<button id="roles" aria-label="Roles" title="Roles"><svg/);
+    expect([...out.matchAll(/<button disabled title="Not built yet">(\w+)</g)].map((m) => m[1])).toEqual(["Memory", "Tools"]);
+    expect(out.indexOf('<details id="tasks" open>')).toBeGreaterThan(0);
+    expect(out.indexOf('<details id="tasks" open>')).toBeLessThan(out.indexOf('<section id="agents"'));
+  });
+
+  it("resizes the sidebar by drag and arrow keys within limits, and saves the width", () => {
+    const script = /<script>([\s\S]*)<\/script>/.exec(html(false))![1]!;
+    const stub = (): any => ({ dataset: {}, style: {}, classList: { toggle() {} }, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [] });
+    const sidebar = { ...stub(), get offsetWidth() { return parseInt(this.style.flexBasis ?? "300"); } };
+    let held = false;
+    const resizer = { ...stub(), setPointerCapture: () => (held = true), hasPointerCapture: () => held };
+    const posted: unknown[] = [];
+    runInNewContext(script, {
+      acquireVsCodeApi: () => ({ postMessage: (m: unknown) => posted.push(m) }),
+      document: { getElementById: (id: string) => (id === "sidebar" ? sidebar : id === "resizer" ? resizer : stub()) },
+      window: { innerWidth: 1000, addEventListener() {} }, setInterval: () => 0, Date,
+    });
+    const drag = (clientX: number) => { resizer.onpointermove({ clientX, pointerId: 1 }); return sidebar.offsetWidth; };
+    expect(drag(402)).toBe(300); // hovering without a press does nothing
+    resizer.onpointerdown({ button: 0, pointerId: 1, preventDefault() {} });
+    expect([drag(402), drag(20), drag(990)]).toEqual([400, 180, 600]);
+    resizer.onlostpointercapture();
+    resizer.onkeydown({ key: "ArrowLeft", preventDefault() {} });
+    resizer.onkeydown({ key: "Tab" });
+    expect(posted).toEqual([{ type: "sidebarWidth", width: 600 }, { type: "sidebarWidth", width: 584 }]);
+    expect(html(false, 420)).toContain('<aside id="sidebar" style="flex-basis:420px">');
+    expect(html(false)).toContain('<aside id="sidebar">');
+  });
+
   it("labels icon buttons, wraps the toolbar, and uses theme colors only", () => {
     const out = html(false);
     for (const b of out.match(/<button id="(attach|action)"[^>]*>/g)!) expect(b).toMatch(/aria-label="[^"]+" title="[^"]+"/);
@@ -462,6 +610,6 @@ describe("message bar", () => {
       expect(r).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
     }
     expect(css).toMatch(/#toolbar \{[^}]*flex-wrap: wrap/);
-    expect(css).toMatch(/#composer \{ position: sticky; bottom: 0/);
+    expect(css).toMatch(/#scroll \{ flex: 1; min-height: 0; overflow-y: auto/); // only the chat scrolls, so the message bar stays put
   });
 });

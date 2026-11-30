@@ -60,6 +60,15 @@ export class HarnessSession implements vscode.Disposable {
     void this.memory.update("helicon.mcp", names);
   }
 
+  /** Studio sidebar width in pixels, once the user has resized it in this workspace. */
+  get sidebarWidth(): number | undefined {
+    return this.memory.get<number>("helicon.sidebarWidth");
+  }
+
+  set sidebarWidth(px: number) {
+    void this.memory.update("helicon.sidebarWidth", px);
+  }
+
   mcpServers(): Promise<AvailableMcpServer[]> {
     const claude = vscode.workspace.getConfiguration("helicon").get("claudePath", "claude");
     return queryMcpServers(this.folder.uri.fsPath, { claude });

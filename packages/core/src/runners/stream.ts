@@ -177,7 +177,12 @@ export class StreamAccumulator {
   private countTurn(mid: string | undefined, usage: Ev, parent: string | undefined, results: ToolResults): void {
     const u = normUsage(usage);
     addUsage(this.turnUsage, u);
-    if (!parent) addUsage(this.mainUsage, u);
+    if (!parent) {
+      addUsage(this.mainUsage, u);
+      // What this turn read is what fills the agent's context window; a subagent has its own.
+      const tokens = u.input_tokens + u.cache_write_tokens + u.cache_read_tokens;
+      if (tokens) this.live({ kind: "context", tokens });
+    }
     this.bus.emit({
       type: "usage.turn",
       actor: this.actor,

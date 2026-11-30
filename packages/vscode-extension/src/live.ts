@@ -24,12 +24,23 @@ interface Agent {
   since: number;
   end?: number;
   status?: string;
+  context?: number;
   steps: Map<string, Step>;
   count: number;
   /** Changes not yet sent to the screen. */
   changed: Set<string>;
   dropped: string[];
   dirty: boolean;
+}
+
+/** A persona's newest invocation, or its newest running one while any is running. */
+export interface LatestRun {
+  model: string;
+  effort?: string;
+  running: boolean;
+  status?: string;
+  /** Tokens in its context at the latest turn; unset before the first one is counted. */
+  context?: number;
 }
 
 export interface LiveBlock {
@@ -83,6 +94,10 @@ export class LiveAgents {
       a.dirty = true;
       return false;
     }
+    if (d.kind === "context") {
+      a.context = Number(d.tokens) || undefined;
+      return false;
+    }
     const id = String(d.id);
     let step = a.steps.get(id);
     if (d.kind === "output") {
@@ -113,6 +128,16 @@ export class LiveAgents {
       a.dropped.push(oldest);
     }
     return step;
+  }
+
+  latest(): Map<string, LatestRun> {
+    const out = new Map<string, LatestRun>();
+    for (const a of this.agents.values()) {
+      const { persona, model, effort } = a.info as Record<string, string | undefined>;
+      const running = a.end === undefined;
+      if (persona && model && (running || !out.get(persona)?.running)) out.set(persona, { model, effort, running, status: a.status, context: a.context });
+    }
+    return out;
   }
 
   /** The blocks that changed since the last call, with only their changed steps. */

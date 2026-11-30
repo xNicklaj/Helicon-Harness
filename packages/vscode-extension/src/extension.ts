@@ -18,8 +18,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     void vscode.window.showErrorMessage(`Helicon: ${(e as Error).message}`);
     return;
   }
-  const feed = new FeedPanel(session, vscode.Uri.joinPath(ctx.globalStorageUri, "pasted").fsPath);
   const tree = new TaskTree(session);
+  const feed = new FeedPanel(session, vscode.Uri.joinPath(ctx.globalStorageUri, "pasted").fsPath, tree);
   const watcher = new MainCheckoutWatcher(session);
   ctx.subscriptions.push(
     session,

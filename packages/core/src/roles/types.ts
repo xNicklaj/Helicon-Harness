@@ -25,6 +25,8 @@ export interface ModelEntry {
   family: Family;
   tier?: Tier;
   label: string;
+  /** Tokens the model's context holds, for screens that show how full it is. */
+  context_window?: number;
   /** Some CLIs encode effort in the model id (e.g. agy `-xhigh` suffixes). */
   effort_style?: "flag" | "suffix" | "none";
 }

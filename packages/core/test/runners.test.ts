@@ -221,6 +221,8 @@ describe("claude partial messages", () => {
     expect(acc.mainUsage).toMatchObject({ input_tokens: 4, output_tokens: 128 });
     expect(events.filter((e) => e.type === "usage.turn")).toHaveLength(3);
     expect(events.filter((e) => e.type === "cli.event")).toHaveLength(2);
+    // Context fill is per main-agent turn, not a running total, and the subagent's turn is left out.
+    expect(events.filter((e) => e.data.kind === "context").map((e) => e.data.tokens)).toEqual([7, 7]);
     expect(acc.transcript).toHaveLength(2);
   });
 });
@@ -248,6 +250,7 @@ describe("agy stream", () => {
     expect(acc.turnUsage).toMatchObject({ input_tokens: 10, output_tokens: 2, cache_read_tokens: 7 });
     expect(events.filter((e) => e.type === "tool.called")).toHaveLength(1);
     expect(events.find((e) => e.type === "usage.turn")!.data).toMatchObject({ tool: "read_file", result_size: 3 });
+    expect(events.filter((e) => e.data.kind === "context").map((e) => e.data.tokens)).toEqual([17]);
   });
 });
 
@@ -269,7 +272,7 @@ describe("live events", () => {
     expect(new Set(live.map((d) => d.agent)).size).toBe(1);
     expect(live[0]).toMatchObject({ kind: "start", role: "worker", persona: "Calliope", model: "sonnet" });
     expect(live.at(-1)).toMatchObject({ kind: "end", status: "ok" });
-    return { out, entries, steps: live.slice(1, -1).map(({ agent: _, ...d }) => d), transcript: history.log.blobs.get(out.transcriptBlob!)!.toString() };
+    return { out, entries, steps: live.slice(1, -1).filter((d) => d.kind !== "context").map(({ agent: _, ...d }) => d), transcript: history.log.blobs.get(out.transcriptBlob!)!.toString() };
   };
 
   it("streams Claude's text, real thinking, tool calls and output without persisting or counting them", async () => {

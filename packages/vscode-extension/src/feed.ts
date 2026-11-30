@@ -4,6 +4,8 @@ import type { HarnessSession } from "./session.js";
 import { RunStatus } from "./status.js";
 import { html } from "./feedHtml.js";
 import { renderEvent } from "./render.js";
+import { agentCards } from "./agents.js";
+import type { TaskTree } from "./tasks.js";
 import { describeAttachment, discardPasted, prunePasted, savePasted } from "./pasted.js";
 
 /**
@@ -15,13 +17,16 @@ export class FeedPanel implements vscode.Disposable {
   private subs: vscode.Disposable[] = [];
   private status = new RunStatus();
   private liveTimer?: NodeJS.Timeout;
+  private contextChanged = false;
 
   constructor(
     private session: HarnessSession,
     private pasteDir: string,
+    private tasks: TaskTree,
   ) {
     prunePasted(pasteDir);
     this.subs.push(
+      tasks.onDidChangeTreeData(() => this.postTasks()),
       session.onEvent((e) => {
         this.status.apply(e);
         this.post(e);
@@ -39,12 +44,14 @@ export class FeedPanel implements vscode.Disposable {
 
   show(): void {
     if (this.panel) return this.panel.reveal();
-    this.panel = vscode.window.createWebviewPanel("helicon.feed", "Helicon Studio", vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
-    this.panel.webview.html = html(vscode.workspace.getConfiguration("helicon").get("showRaw", false));
+    this.panel = vscode.window.createWebviewPanel("helicon.feed", "Helicon Studio", vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true });
+    this.panel.webview.html = html(vscode.workspace.getConfiguration("helicon").get("showRaw", false), this.session.sidebarWidth);
     this.panel.onDidDispose(() => (this.panel = undefined));
     this.panel.webview.onDidReceiveMessage((m) => this.onMessage(m));
     for (const e of this.session.events) this.post(e);
     this.postStatus();
+    this.postAgents();
+    this.postTasks();
     this.postMcp();
   }
 
@@ -53,15 +60,28 @@ export class FeedPanel implements vscode.Disposable {
     void this.panel?.webview.postMessage({ type: "mcp", selected: this.session.mcpSelected, servers });
   }
 
+  private postTasks(): void {
+    void this.panel?.webview.postMessage({ type: "tasks", tasks: this.tasks.list() });
+  }
+
+  private postAgents(): void {
+    const p = this.session.harness.project;
+    void this.panel?.webview.postMessage({ type: "agents", agents: agentCards(p.layered.config, p.cast, this.session.live.latest()) });
+  }
+
   private postStatus(): void {
     void this.panel?.webview.postMessage({ type: "status", status: this.status.current });
   }
 
   /** A new block shows at once, in its place; changes to it are batched, a few screen updates a second. */
   private onLive(e: HarnessEvent): void {
+    if (e.data.kind === "start" || e.data.kind === "end") this.postAgents();
     if (e.data.kind === "start") return this.post(e);
+    if (e.data.kind === "context") this.contextChanged = true;
     this.liveTimer ??= setTimeout(() => {
       this.liveTimer = undefined;
+      if (this.contextChanged) this.postAgents();
+      this.contextChanged = false;
       const blocks = this.session.live.take();
       if (blocks.length) void this.panel?.webview.postMessage({ type: "live", blocks });
     }, 300);
@@ -136,6 +156,9 @@ export class FeedPanel implements vscode.Disposable {
         break;
       case "mcpSelect":
         if (Array.isArray(m.selected)) this.session.mcpSelected = m.selected.filter((s): s is string => typeof s === "string");
+        break;
+      case "sidebarWidth":
+        if (typeof m.width === "number" && Number.isFinite(m.width)) this.session.sidebarWidth = m.width;
         break;
       case "roles":
         void vscode.commands.executeCommand("helicon.roles");

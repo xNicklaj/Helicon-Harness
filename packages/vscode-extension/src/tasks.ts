@@ -20,6 +20,11 @@ export class TaskTree implements vscode.TreeDataProvider<TaskNode | TaskNode["at
     session.onEvent((e) => this.apply(e));
   }
 
+  /** The current run's tasks, for the Studio sidebar. */
+  list(): Array<{ id: string; goal: string; kind: string; status: string }> {
+    return [...this.tasks.values()].map(({ id, goal, detail, status }) => ({ id, goal, kind: detail, status }));
+  }
+
   private apply(e: HarnessEvent): void {
     const d = e.data as Record<string, any>;
     if (e.type === "run.started") this.tasks.clear();
