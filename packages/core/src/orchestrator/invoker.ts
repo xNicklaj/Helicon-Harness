@@ -110,6 +110,8 @@ export class RoleInvoker {
     const { servers, allowed, eventsFile } = this.mcpFor(o, rc.commands ?? [], model.cli);
     const tools = [...(rc.tools ?? [])];
     if (rc.bash) tools.push("Bash");
+    // Skills and slash commands load either way; Claude can only invoke them with this tool. Tool-less roles stay tool-less.
+    if (tools.length && !tools.includes("Skill")) tools.push("Skill");
     const disallowed = [...(rc.disallowed_tools ?? [])];
     if (!rc.bash) disallowed.push("Bash");
     if (!rc.allow_subagents) disallowed.push("Task", "Agent");

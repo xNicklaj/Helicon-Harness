@@ -53,6 +53,10 @@ describe("end to end (fake CLIs)", () => {
     // workers get harness-mcp and never Bash
     const w = calls.find((c) => c.role === "worker")!;
     expect(w.argv[w.argv.indexOf("--disallowedTools") + 1]).toContain("Bash");
+    // Claude roles with tools can invoke skills; tool-less roles stay tool-less
+    for (const flag of ["--tools", "--allowedTools"]) expect(w.argv[w.argv.indexOf(flag) + 1]!.split(",")).toContain("Skill");
+    const router = calls.find((c) => c.role === "router")!;
+    expect(router.argv[router.argv.indexOf("--tools") + 1]).toBe("");
     const mcp = JSON.parse(w.argv[w.argv.indexOf("--mcp-config") + 1]!);
     expect(Object.keys(mcp.mcpServers)).toEqual(["harness"]);
 
