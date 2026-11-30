@@ -46,6 +46,7 @@ export type EventType =
   | "editor.action_required"
   | "editor.action_confirmed"
   | "user.edit_detected"
+  | "user.edits_shelved"
   | "usage.turn"
   | "usage.recorded"
   | "usage.mismatch"

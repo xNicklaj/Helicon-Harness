@@ -172,11 +172,23 @@ async function prepareEnv(ctx: RunContext, task: TaskSpec, attempt: number): Pro
   return { env: await vcs.createIsolatedEnv(tip, `${ctx.run.runId}-${task.id}-${attempt}`, "worktree") };
 }
 
+async function shelveEdits(ctx: RunContext, task: TaskSpec, env: WorkEnv, vcs: GitAdapter, files: string[], reason: "shelve" | "abort" | "rollback", attempt: number, agentFiles: string[]): Promise<{ ref: string; sha: string; command: string }> {
+  const s = await vcs.shelve(ctx.run, task.id, env, files);
+  const whole_files = files.filter((f) => agentFiles.includes(f));
+  ctx.bus.emit({ type: "user.edits_shelved", actor: "user", ...ids(ctx, task.id, attempt), data: { ref: s.ref, sha: s.sha, command: s.command, files, whole_files, reason } });
+  ctx.bus.emit({ type: "studio.message", ...ids(ctx, task.id, attempt), data: { persona: "Hermes", text: `Your edits to ${files.length} file(s) are saved on ${s.ref}. To get them back, run: ${s.command}`, raw: "user.edits_shelved" } });
+  return s;
+}
+
 /** Engine rejection order: discard in-memory → restore files → reload → (caller releases lock). */
-async function rollbackEnv(ctx: RunContext, task: TaskSpec, env: WorkEnv, attempt: number): Promise<void> {
+async function rollbackEnv(ctx: RunContext, task: TaskSpec, env: WorkEnv, attempt: number, reason: "abort" | "rollback" = "rollback", agentFiles: string[] = []): Promise<void> {
   const vcs = ctx.project.vcs;
   if (env.kind === "main") {
     const hook = { run: ctx.run.runId, task: task.id, signal: ctx.signal };
+    // Save the user's edits first; if this throws nothing has been restored.
+    const edits = [...new Set(ctx.userEdits.get(task.id) ?? [])];
+    if (vcs instanceof GitAdapter && edits.length) await shelveEdits(ctx, task, env, vcs, edits, reason, attempt, agentFiles);
+    ctx.userEdits.delete(task.id);
     let changed: string[] = [];
     if (vcs instanceof GitAdapter) {
       const now = await vcs.snapshotTree(env.dir);
@@ -252,11 +264,21 @@ async function runAttempt(ctx: RunContext, task: TaskSpec, step: LadderStep, att
     // User edits in the main checkout during an engine task: pause, no snapshot, ask.
     const edits = ctx.userEdits.get(task.id);
     if (env.kind === "main" && edits?.length) {
-      ctx.userEdits.delete(task.id);
-      const choice = await askUser(ctx, task.id, "user_edit", `You changed ${edits.length} file(s) in the main checkout while ${task.id} was running: ${edits.slice(0, 10).join(", ")}`, ["keep", "abort"]);
-      ctx.bus.emit({ type: "user.edit_detected", actor: "user", ...ids(ctx, task.id, attempt), data: { files: edits, choice } });
+      const isGit = vcs instanceof GitAdapter;
+      const uniq = [...new Set(edits)];
+      const whole = uniq.filter((f) => result.files_changed.includes(f));
+      const note = whole.length ? ` The agent also changed ${whole.join(", ")}: the shelf holds the whole file, including the agent's changes, and shelving reverts the agent's changes to ${whole.length === 1 ? "it" : "them"} too.` : "";
+      const choice = await askUser(ctx, task.id, "user_edit", `You changed ${uniq.length} file(s) in the main checkout while ${task.id} was running: ${uniq.slice(0, 10).join(", ")}${isGit ? note : ""}`, isGit ? ["keep", "shelve", "abort"] : ["keep", "abort"]);
+      let ref: string | undefined;
+      if (choice === "shelve" && isGit) {
+        ({ ref } = await shelveEdits(ctx, task, env, vcs, uniq, "shelve", attempt, result.files_changed));
+        await vcs.revertFiles(ctx.run, task.id, env, uniq);
+        await ctx.project.editor.perform("reload", { run: ctx.run.runId, task: task.id, signal: ctx.signal, files: uniq });
+        ctx.userEdits.delete(task.id);
+      }
+      ctx.bus.emit({ type: "user.edit_detected", actor: "user", ...ids(ctx, task.id, attempt), data: { files: uniq, choice, ...(ref ? { ref } : {}) } });
       if (choice === "abort") {
-        await rollbackEnv(ctx, task, env, attempt);
+        await rollbackEnv(ctx, task, env, attempt, "abort", result.files_changed);
         throw new CancelledError("task aborted after user edits");
       }
     }
@@ -290,7 +312,10 @@ async function runAttempt(ctx: RunContext, task: TaskSpec, step: LadderStep, att
       ctx.bus.emit({ type: "attempt.resolved", ...ids(ctx, task.id, attempt), data: { outcome: "rejected", reason: "rebased verification failed" } });
       return { kind: "failed", author, failure: { attempt, model: w.model.id, tier: step.tier, diffStat: files.join(", "), findings: merged.findings, failing: merged.checks, kind: "rejected" } };
     }
-    if (env.kind === "main") await vcs.dropCheckpoint(ctx.run, task.id);
+    if (env.kind === "main") {
+      await vcs.dropCheckpoint(ctx.run, task.id);
+      ctx.userEdits.delete(task.id);
+    }
     ctx.bus.emit({ type: "attempt.resolved", ...ids(ctx, task.id, attempt), data: { outcome: "accepted", candidate, merged: merged.sha } });
     ctx.bus.emit({ type: "task.finished", ...ids(ctx, task.id, attempt), data: { status: "merged", sha: merged.sha, reviewed: candidate, attempts: attempt } });
     const m: MergedTask = { task, sha: merged.sha, reviewedSha: candidate, authors: seats, reviewers: review.reviewers, attempts: attempt };

@@ -1,12 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { GitAdapter } from "../src/vcs/git.js";
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { createHarness, type HarnessEvent } from "../src/index.js";
 import { fakeClis, git, makeRepo, tmp } from "./helpers.js";
 
-// Confirms (it.fails) the three ways rollbackEnv loses main-checkout edits made during an engine task.
-// Drop `.fails` once edited files are saved under refs/harness/shelves/ before any restore.
+// Edits made in the main checkout during an engine task are saved under refs/harness/shelves/ before any restore.
 
 const route = { complexity: "normal", planning_tier: "frontier", rationale: "multi-step" };
 const scan = { engine: "none", summary: "Tiny repo with a README." };
@@ -81,8 +81,49 @@ function expectShelved(repo: string) {
 
 const writes = (w: Record<string, string>) => ({ writes: w });
 
+const ev = (events: HarnessEvent[], type: string) => events.filter((e) => e.type === type);
+const asked = (events: HarnessEvent[]) => ev(events, "approval.requested").find((e) => e.data.kind === "user_edit")!;
+
+describe("shelve choice", () => {
+  it("shelves, reverts the files, and the task goes on to review", async () => {
+    const { repo, events } = await scenario([{ structured: result("done"), ...writes(EDITS) }], [accept], "shelve");
+    const q = asked(events);
+    expect(q.data.choices).toEqual(["keep", "shelve", "abort"]);
+    expect(String(q.data.message)).toContain("the shelf holds the whole file"); // agent's files_changed includes feature.txt
+    const [s] = ev(events, "user.edits_shelved");
+    expect(s!.data.reason).toBe("shelve");
+    expect(s!.data.whole_files).toEqual(["feature.txt"]);
+    expect(String(s!.data.ref)).toMatch(/^refs\/harness\/shelves\//);
+    expect(git(repo, "rev-parse", String(s!.data.ref))).toBe(String(s!.data.sha));
+    expectShelved(repo);
+    const msg = ev(events, "studio.message").find((e) => String(e.data.text).includes(String(s!.data.ref)));
+    expect(String(msg!.data.text)).toContain(String(s!.data.command));
+    expect(ev(events, "user.edit_detected")[0]!.data).toMatchObject({ choice: "shelve", ref: s!.data.ref });
+    // Candidate is at the checkpoint state for those files, and review ran.
+    const cand = String(ev(events, "attempt.resolved").find((e) => e.data.candidate)!.data.candidate);
+    expect(git(repo, "show", `${cand}:feature.txt`)).toBe("original");
+    expect(() => git(repo, "cat-file", "-e", `${cand}:notes/mine.txt`)).toThrow();
+    expect(ev(events, "review.verdict").length).toBeGreaterThan(0);
+  });
+
+  it("non-git VCS: choices stay keep/abort and shelve is never called", async () => {
+    const orig = Object.getOwnPropertyDescriptor(GitAdapter, Symbol.hasInstance);
+    const spy = vi.spyOn(GitAdapter.prototype, "shelve");
+    Object.defineProperty(GitAdapter, Symbol.hasInstance, { value: () => false, configurable: true });
+    try {
+      const { events } = await scenario([{ structured: result("done"), ...writes(EDITS) }], [accept], "keep");
+      expect(asked(events).data.choices).toEqual(["keep", "abort"]);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      if (orig) Object.defineProperty(GitAdapter, Symbol.hasInstance, orig);
+      else delete (GitAdapter as unknown as Record<symbol, unknown>)[Symbol.hasInstance];
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("user edits in the main checkout survive rollbackEnv", () => {
-  it.fails("worker fails before the question", async () => {
+  it("worker fails before the question", async () => {
     const { repo, events } = await scenario(
       [{ structured: result("failed"), ...writes(EDITS) }, { structured: result("done"), ...writes({ "feature.txt": "agent\n" }) }],
       [accept],
@@ -91,13 +132,13 @@ describe("user edits in the main checkout survive rollbackEnv", () => {
     expectShelved(repo);
   });
 
-  it.fails("abort", async () => {
+  it("abort", async () => {
     const { repo, events } = await scenario([{ structured: result("done"), ...writes(EDITS) }], [accept], "abort");
     expect(events.some((e) => e.type === "approval.requested" && e.data.kind === "user_edit")).toBe(true);
     expectShelved(repo);
   });
 
-  it.fails("kept, then the reviewer rejects the candidate", async () => {
+  it("kept, then the reviewer rejects the candidate", async () => {
     const { repo, events } = await scenario(
       [{ structured: result("done"), ...writes(EDITS) }, { structured: result("done"), ...writes({ "feature.txt": "agent\n" }) }],
       [reject, accept],
